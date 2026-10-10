@@ -1,5 +1,7 @@
 package com.example.service;
 
+import org.springframework.stereotype.Service;
+
 import com.example.entities.Booking;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
@@ -8,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+@Service
 public class BookingServiceImpl implements BookingService {
 
     private final Map<Long, Booking> bookings;
