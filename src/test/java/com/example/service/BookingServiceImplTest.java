@@ -3,20 +3,32 @@ package com.example.service;
 import com.example.entities.Booking;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
+import com.example.repository.BookingRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class BookingServiceImplTest {
+
+    @Mock
+    private BookingRepository bookingRepository;
 
     private BookingService bookingService;
 
     @BeforeEach
     void setUp() {
-        bookingService = new BookingServiceImpl();
+        bookingService = new BookingServiceImpl(bookingRepository);
     }
 
     @Test
@@ -28,6 +40,13 @@ class BookingServiceImplTest {
                 3,
                 null);
 
+        // The database assigns the ID on save, so the mock does the same
+        when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
+            Booking saved = invocation.getArgument(0);
+            saved.setId(1L);
+            return saved;
+        });
+
         Booking created = bookingService.createBooking(booking);
 
         assertEquals(1L, created.getId());
@@ -36,14 +55,15 @@ class BookingServiceImplTest {
 
     @Test
     void shouldRetrieveExistingBooking() {
-        Booking created = bookingService.createBooking(new Booking(
-                null,
+        Booking booking = new Booking(
+                1L,
                 "Alice",
                 "London Apartment",
                 3,
-                null));
+                BookingStatus.PENDING);
+        when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
 
-        Booking retrieved = bookingService.getBookingById(created.getId());
+        Booking retrieved = bookingService.getBookingById(1L);
 
         assertNotNull(retrieved);
         assertEquals("Alice", retrieved.getCustomerName());
@@ -51,47 +71,38 @@ class BookingServiceImplTest {
 
     @Test
     void shouldThrowExceptionWhenBookingDoesNotExist() {
+        when(bookingRepository.findById(999L)).thenReturn(Optional.empty());
+
         BookingNotFoundException exception = assertThrows(
                 BookingNotFoundException.class,
                 () -> bookingService.getBookingById(999L));
 
         assertEquals(
-                "Booking not found with ID: 999",
+                "Booking not found with id: 999",
                 exception.getMessage());
     }
 
     @Test
     void shouldCancelBooking() {
         Booking booking = new Booking(
-                null,
+                1L,
                 "Alice",
                 "London Apartment",
                 3,
-                null);
+                BookingStatus.PENDING);
+        when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
 
-        Booking created = bookingService.createBooking(booking);
+        bookingService.cancelBooking(1L);
 
-        bookingService.cancelBooking(created.getId());
-
-        Booking cancelled = bookingService.getBookingById(created.getId());
-
-        assertEquals(BookingStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(BookingStatus.CANCELLED, booking.getStatus());
+        verify(bookingRepository).save(booking);
     }
 
     @Test
     void shouldReturnAllBookings() {
-        bookingService.createBooking(new Booking(
-                null,
-                "Alice",
-                "London Apartment",
-                3,
-                null));
-        bookingService.createBooking(new Booking(
-                null,
-                "Bob",
-                "Paris Studio",
-                2,
-                null));
+        when(bookingRepository.findAll()).thenReturn(List.of(
+                new Booking(1L, "Alice", "London Apartment", 3, BookingStatus.PENDING),
+                new Booking(2L, "Bob", "Paris Studio", 2, BookingStatus.PENDING)));
 
         List<Booking> bookings = bookingService.getAllBookings();
 
