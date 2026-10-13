@@ -13,5 +13,5 @@ public interface BookingService {
 
     List<BookingResponse> getAllBookings();
 
-    void cancelBooking(Long id);
+    BookingResponse cancelBooking(Long id);
 }

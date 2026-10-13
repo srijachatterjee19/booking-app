@@ -91,10 +91,11 @@ class BookingServiceImplTest {
                 3,
                 BookingStatus.PENDING);
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.save(booking)).thenReturn(booking);
 
-        bookingService.cancelBooking(1L);
+        BookingResponse cancelled = bookingService.cancelBooking(1L);
 
-        assertEquals(BookingStatus.CANCELLED, booking.getStatus());
+        assertEquals(BookingStatus.CANCELLED, cancelled.getStatus());
         verify(bookingRepository).save(booking);
     }
 

@@ -46,7 +46,6 @@ public class BookingController {
 
     @PatchMapping("/{id}/cancel")
     public BookingResponse cancelBooking(@PathVariable Long id) {
-        bookingService.cancelBooking(id);
-        return bookingService.getBookingById(id);
+        return bookingService.cancelBooking(id);
     }
 }

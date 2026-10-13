@@ -42,10 +42,10 @@ public class BookingServiceImpl implements BookingService {
     }
 
     @Override
-    public void cancelBooking(Long id) {
+    public BookingResponse cancelBooking(Long id) {
         Booking booking = findBooking(id);
         booking.setStatus(BookingStatus.CANCELLED);
-        bookingRepository.save(booking);
+        return toResponse(bookingRepository.save(booking));
     }
 
     private Booking findBooking(Long id) {
