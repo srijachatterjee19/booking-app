@@ -2,6 +2,8 @@ package com.example.service;
 
 import org.springframework.stereotype.Service;
 
+import com.example.dto.BookingResponse;
+import com.example.dto.CreateBookingRequest;
 import com.example.entities.Booking;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
@@ -18,26 +20,45 @@ public class BookingServiceImpl implements BookingService {
     }
 
     @Override
-    public Booking createBooking(Booking booking) {
+    public BookingResponse createBooking(CreateBookingRequest request) {
+        Booking booking = new Booking();
+        booking.setCustomerName(request.getCustomerName());
+        booking.setPropertyName(request.getPropertyName());
+        booking.setNumberOfNights(request.getNumberOfNights());
         booking.setStatus(BookingStatus.PENDING);
-        return bookingRepository.save(booking);
+        return toResponse(bookingRepository.save(booking));
     }
 
     @Override
-    public Booking getBookingById(Long id) {
-        return bookingRepository.findById(id)
-                .orElseThrow(() -> new BookingNotFoundException(id));
+    public BookingResponse getBookingById(Long id) {
+        return toResponse(findBooking(id));
     }
 
     @Override
-    public List<Booking> getAllBookings() {
-        return bookingRepository.findAll();
+    public List<BookingResponse> getAllBookings() {
+        return bookingRepository.findAll().stream()
+                .map(this::toResponse)
+                .toList();
     }
 
     @Override
     public void cancelBooking(Long id) {
-        Booking booking = getBookingById(id);
+        Booking booking = findBooking(id);
         booking.setStatus(BookingStatus.CANCELLED);
         bookingRepository.save(booking);
+    }
+
+    private Booking findBooking(Long id) {
+        return bookingRepository.findById(id)
+                .orElseThrow(() -> new BookingNotFoundException(id));
+    }
+
+    private BookingResponse toResponse(Booking booking) {
+        return new BookingResponse(
+                booking.getId(),
+                booking.getCustomerName(),
+                booking.getPropertyName(),
+                booking.getNumberOfNights(),
+                booking.getStatus());
     }
 }

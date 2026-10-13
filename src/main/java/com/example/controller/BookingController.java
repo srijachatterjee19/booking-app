@@ -1,8 +1,9 @@
 
 package com.example.controller;
 
-import com.example.entities.Booking;
 import com.example.service.BookingService;
+import com.example.dto.BookingResponse;
+import com.example.dto.CreateBookingRequest;
 
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -29,22 +30,22 @@ public class BookingController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Booking createBooking(@Valid @RequestBody Booking booking) {
-        return bookingService.createBooking(booking);
+    public BookingResponse createBooking(@Valid @RequestBody CreateBookingRequest request) {
+        return bookingService.createBooking(request);
     }
 
     @GetMapping("/{id}")
-    public Booking getBookingById(@PathVariable Long id) {
+    public BookingResponse getBookingById(@PathVariable Long id) {
         return bookingService.getBookingById(id);
     }
 
     @GetMapping
-    public List<Booking> getAllBookings() {
+    public List<BookingResponse> getAllBookings() {
         return bookingService.getAllBookings();
     }
 
     @PatchMapping("/{id}/cancel")
-    public Booking cancelBooking(@PathVariable Long id) {
+    public BookingResponse cancelBooking(@PathVariable Long id) {
         bookingService.cancelBooking(id);
         return bookingService.getBookingById(id);
     }

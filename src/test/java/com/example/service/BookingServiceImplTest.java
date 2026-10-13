@@ -1,5 +1,7 @@
 package com.example.service;
 
+import com.example.dto.BookingResponse;
+import com.example.dto.CreateBookingRequest;
 import com.example.entities.Booking;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
@@ -33,12 +35,10 @@ class BookingServiceImplTest {
 
     @Test
     void shouldCreateBookingWithPendingStatus() {
-        Booking booking = new Booking(
-                null,
+        CreateBookingRequest request = new CreateBookingRequest(
                 "Alice",
                 "London Apartment",
-                3,
-                null);
+                3);
 
         // The database assigns the ID on save, so the mock does the same
         when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
@@ -47,7 +47,7 @@ class BookingServiceImplTest {
             return saved;
         });
 
-        Booking created = bookingService.createBooking(booking);
+        BookingResponse created = bookingService.createBooking(request);
 
         assertEquals(1L, created.getId());
         assertEquals(BookingStatus.PENDING, created.getStatus());
@@ -63,7 +63,7 @@ class BookingServiceImplTest {
                 BookingStatus.PENDING);
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
 
-        Booking retrieved = bookingService.getBookingById(1L);
+        BookingResponse retrieved = bookingService.getBookingById(1L);
 
         assertNotNull(retrieved);
         assertEquals("Alice", retrieved.getCustomerName());
@@ -104,7 +104,7 @@ class BookingServiceImplTest {
                 new Booking(1L, "Alice", "London Apartment", 3, BookingStatus.PENDING),
                 new Booking(2L, "Bob", "Paris Studio", 2, BookingStatus.PENDING)));
 
-        List<Booking> bookings = bookingService.getAllBookings();
+        List<BookingResponse> bookings = bookingService.getAllBookings();
 
         assertEquals(2, bookings.size());
     }

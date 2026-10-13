@@ -1,16 +1,17 @@
 package com.example.service;
 
-import com.example.entities.Booking;
+import com.example.dto.BookingResponse;
+import com.example.dto.CreateBookingRequest;
 
 import java.util.List;
 
 public interface BookingService {
 
-    Booking createBooking(Booking booking);
+    BookingResponse createBooking(CreateBookingRequest request);
 
-    Booking getBookingById(Long id);
+    BookingResponse getBookingById(Long id);
 
-    List<Booking> getAllBookings();
+    List<BookingResponse> getAllBookings();
 
     void cancelBooking(Long id);
 }
