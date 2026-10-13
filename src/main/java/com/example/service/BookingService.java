@@ -3,7 +3,8 @@ package com.example.service;
 import com.example.dto.BookingResponse;
 import com.example.dto.CreateBookingRequest;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 public interface BookingService {
 
@@ -11,7 +12,7 @@ public interface BookingService {
 
     BookingResponse getBookingById(Long id);
 
-    List<BookingResponse> getAllBookings();
+    Page<BookingResponse> getAllBookings(Pageable pageable);
 
     BookingResponse cancelBooking(Long id);
 }

@@ -1,5 +1,7 @@
 package com.example.service;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import com.example.dto.BookingResponse;
@@ -8,7 +10,6 @@ import com.example.entities.Booking;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
 import com.example.repository.BookingRepository;
-import java.util.List;
 
 @Service
 public class BookingServiceImpl implements BookingService {
@@ -35,10 +36,9 @@ public class BookingServiceImpl implements BookingService {
     }
 
     @Override
-    public List<BookingResponse> getAllBookings() {
-        return bookingRepository.findAll().stream()
-                .map(this::toResponse)
-                .toList();
+    public Page<BookingResponse> getAllBookings(Pageable pageable) {
+        return bookingRepository.findAll(pageable)
+                .map(this::toResponse);
     }
 
     @Override

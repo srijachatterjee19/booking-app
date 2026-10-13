@@ -11,6 +11,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 import java.util.List;
 import java.util.Optional;
@@ -101,12 +105,13 @@ class BookingServiceImplTest {
 
     @Test
     void shouldReturnAllBookings() {
-        when(bookingRepository.findAll()).thenReturn(List.of(
+        Pageable pageable = PageRequest.of(0, 10);
+        when(bookingRepository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(
                 new Booking(1L, "Alice", "London Apartment", 3, BookingStatus.PENDING),
-                new Booking(2L, "Bob", "Paris Studio", 2, BookingStatus.PENDING)));
+                new Booking(2L, "Bob", "Paris Studio", 2, BookingStatus.PENDING))));
 
-        List<BookingResponse> bookings = bookingService.getAllBookings();
+        Page<BookingResponse> bookings = bookingService.getAllBookings(pageable);
 
-        assertEquals(2, bookings.size());
+        assertEquals(2, bookings.getContent().size());
     }
 }
