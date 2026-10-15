@@ -7,24 +7,42 @@ import org.springframework.stereotype.Service;
 import com.example.dto.BookingResponse;
 import com.example.dto.CreateBookingRequest;
 import com.example.entities.Booking;
+import com.example.entities.Property;
+import com.example.entities.User;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
+import com.example.exceptions.PropertyNotFoundException;
+import com.example.exceptions.UserNotFoundException;
 import com.example.repository.BookingRepository;
+import com.example.repository.PropertyRepository;
+import com.example.repository.UserRepository;
 
 @Service
 public class BookingServiceImpl implements BookingService {
 
     private final BookingRepository bookingRepository;
+    private final UserRepository userRepository;
+    private final PropertyRepository propertyRepository;
 
-    public BookingServiceImpl(BookingRepository bookingRepository) {
+    public BookingServiceImpl(BookingRepository bookingRepository,
+            UserRepository userRepository,
+            PropertyRepository propertyRepository) {
         this.bookingRepository = bookingRepository;
+        this.userRepository = userRepository;
+        this.propertyRepository = propertyRepository;
     }
 
     @Override
     public BookingResponse createBooking(CreateBookingRequest request) {
+        User user = userRepository.findById(request.getUserId())
+                .orElseThrow(() -> new UserNotFoundException(request.getUserId()));
+
+        Property property = propertyRepository.findById(request.getPropertyId())
+                .orElseThrow(() -> new PropertyNotFoundException(request.getPropertyId()));
+
         Booking booking = new Booking();
-        booking.setCustomerName(request.getCustomerName());
-        booking.setPropertyName(request.getPropertyName());
+        booking.setUser(user);
+        booking.setProperty(property);
         booking.setNumberOfNights(request.getNumberOfNights());
         booking.setStatus(BookingStatus.PENDING);
         return toResponse(bookingRepository.save(booking));
@@ -56,8 +74,8 @@ public class BookingServiceImpl implements BookingService {
     private BookingResponse toResponse(Booking booking) {
         return new BookingResponse(
                 booking.getId(),
-                booking.getCustomerName(),
-                booking.getPropertyName(),
+                booking.getUser().getName(),
+                booking.getProperty().getName(),
                 booking.getNumberOfNights(),
                 booking.getStatus());
     }

@@ -22,6 +22,18 @@ public class GlobalExceptionHandler {
                                 .body(Map.of("error", exception.getMessage()));
         }
 
+        @ExceptionHandler({
+                        UserNotFoundException.class,
+                        PropertyNotFoundException.class
+        })
+        public ResponseEntity<Map<String, String>> handleRelatedEntityNotFound(
+                        RuntimeException exception) {
+
+                return ResponseEntity
+                                .status(HttpStatus.NOT_FOUND)
+                                .body(Map.of("error", exception.getMessage()));
+        }
+
         @ExceptionHandler(MethodArgumentNotValidException.class)
         public ResponseEntity<Map<String, String>> handleValidationErrors(
                         MethodArgumentNotValidException exception) {
