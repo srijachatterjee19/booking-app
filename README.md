@@ -63,3 +63,22 @@ Response: `404 Not Found`
 ```json
 {"error":"Booking not found with id: 999"}
 ```
+
+## Entity relationships
+
+Each `Booking` references a `User` and a `Property`:
+
+```java
+@ManyToOne(fetch = FetchType.LAZY, optional = false)
+@JoinColumn(name = "user_id", nullable = false)
+private User user;
+
+@ManyToOne(fetch = FetchType.LAZY, optional = false)
+@JoinColumn(name = "property_id", nullable = false)
+private Property property;
+```
+
+- `@ManyToOne` means multiple bookings can reference the same user or property.
+- `FetchType.LAZY` means the associated entity is not necessarily loaded immediately when the booking is fetched.
+- `@JoinColumn` specifies the foreign-key column in the booking table.
+- `optional = false` and `nullable = false` express that each booking must have both relationships.
