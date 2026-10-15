@@ -3,9 +3,13 @@ package com.example.service;
 import com.example.dto.BookingResponse;
 import com.example.dto.CreateBookingRequest;
 import com.example.entities.Booking;
+import com.example.entities.Property;
+import com.example.entities.User;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
 import com.example.repository.BookingRepository;
+import com.example.repository.PropertyRepository;
+import com.example.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,41 +34,76 @@ class BookingServiceImplTest {
     @Mock
     private BookingRepository bookingRepository;
 
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private PropertyRepository propertyRepository;
+
     private BookingService bookingService;
 
     @BeforeEach
     void setUp() {
-        bookingService = new BookingServiceImpl(bookingRepository);
+        bookingService = new BookingServiceImpl(
+                bookingRepository,
+                userRepository,
+                propertyRepository);
+    }
+
+    private Booking createBooking(Long id, BookingStatus status) {
+        Booking booking = new Booking();
+        booking.setId(id);
+        booking.setUser(new User());
+        booking.setProperty(new Property());
+        booking.setNumberOfNights(3);
+        booking.setStatus(status);
+
+        booking.getUser().setName("Alice");
+        booking.getProperty().setName("London Apartment");
+
+        return booking;
     }
 
     @Test
     void shouldCreateBookingWithPendingStatus() {
-        CreateBookingRequest request = new CreateBookingRequest(
-                "Alice",
-                "London Apartment",
-                3);
+        CreateBookingRequest request = new CreateBookingRequest(1L, 2L, 3);
 
-        // The database assigns the ID on save, so the mock does the same
-        when(bookingRepository.save(any(Booking.class))).thenAnswer(invocation -> {
-            Booking saved = invocation.getArgument(0);
-            saved.setId(1L);
-            return saved;
-        });
+        User user = new User();
+        user.setId(1L);
+        user.setName("Alice");
+        user.setEmail("alice@example.com");
+
+        Property property = new Property();
+        property.setId(2L);
+        property.setName("London Apartment");
+
+        when(userRepository.findById(1L))
+                .thenReturn(Optional.of(user));
+
+        when(propertyRepository.findById(2L))
+                .thenReturn(Optional.of(property));
+
+        when(bookingRepository.save(any(Booking.class)))
+                .thenAnswer(invocation -> {
+                    Booking saved = invocation.getArgument(0);
+                    saved.setId(1L);
+                    return saved;
+                });
 
         BookingResponse created = bookingService.createBooking(request);
 
         assertEquals(1L, created.getId());
+        assertEquals("Alice", created.getCustomerName());
+        assertEquals("London Apartment", created.getPropertyName());
+        assertEquals(3, created.getNumberOfNights());
         assertEquals(BookingStatus.PENDING, created.getStatus());
+
+        verify(bookingRepository).save(any(Booking.class));
     }
 
     @Test
     void shouldRetrieveExistingBooking() {
-        Booking booking = new Booking(
-                1L,
-                "Alice",
-                "London Apartment",
-                3,
-                BookingStatus.PENDING);
+        Booking booking = createBooking(1L, BookingStatus.PENDING);
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
 
         BookingResponse retrieved = bookingService.getBookingById(1L);
@@ -88,12 +127,7 @@ class BookingServiceImplTest {
 
     @Test
     void shouldCancelBooking() {
-        Booking booking = new Booking(
-                1L,
-                "Alice",
-                "London Apartment",
-                3,
-                BookingStatus.PENDING);
+        Booking booking = createBooking(1L, BookingStatus.PENDING);
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
         when(bookingRepository.save(booking)).thenReturn(booking);
 
@@ -107,8 +141,8 @@ class BookingServiceImplTest {
     void shouldReturnAllBookings() {
         Pageable pageable = PageRequest.of(0, 10);
         when(bookingRepository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(
-                new Booking(1L, "Alice", "London Apartment", 3, BookingStatus.PENDING),
-                new Booking(2L, "Bob", "Paris Studio", 2, BookingStatus.PENDING))));
+                createBooking(1L, BookingStatus.PENDING),
+                createBooking(2L, BookingStatus.PENDING))));
 
         Page<BookingResponse> bookings = bookingService.getAllBookings(pageable);
 
