@@ -61,8 +61,16 @@ public class BookingServiceImpl implements BookingService {
 
     @Override
     public BookingResponse cancelBooking(Long id) {
-        Booking booking = findBooking(id);
+        Booking booking = bookingRepository.findById(id)
+                .orElseThrow(() -> new BookingNotFoundException(id));
+
+        if (booking.getStatus() == BookingStatus.CANCELLED) {
+            throw new IllegalStateException(
+                    "Booking is already cancelled");
+        }
+
         booking.setStatus(BookingStatus.CANCELLED);
+
         return toResponse(bookingRepository.save(booking));
     }
 

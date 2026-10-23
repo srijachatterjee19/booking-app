@@ -190,4 +190,17 @@ class BookingServiceImplTest {
 
         verify(bookingRepository, never()).save(any(Booking.class));
     }
+
+    @Test
+    void shouldThrowExceptionWhenCancellingAlreadyCancelledBooking() {
+        Booking booking = createBooking(1L, BookingStatus.CANCELLED);
+
+        when(bookingRepository.findById(1L))
+                .thenReturn(Optional.of(booking));
+
+        assertThrows(IllegalStateException.class,
+                () -> bookingService.cancelBooking(1L));
+
+        verify(bookingRepository, never()).save(any(Booking.class));
+    }
 }
