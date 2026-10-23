@@ -7,6 +7,8 @@ import com.example.entities.Property;
 import com.example.entities.User;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
+import com.example.exceptions.PropertyNotFoundException;
+import com.example.exceptions.UserNotFoundException;
 import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
 import com.example.repository.UserRepository;
@@ -25,6 +27,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -147,5 +150,44 @@ class BookingServiceImplTest {
         Page<BookingResponse> bookings = bookingService.getAllBookings(pageable);
 
         assertEquals(2, bookings.getContent().size());
+    }
+
+    @Test
+    void shouldThrowExceptionWhenUserDoesNotExist() {
+        CreateBookingRequest request = new CreateBookingRequest();
+        request.setUserId(999L);
+        request.setPropertyId(1L);
+        request.setNumberOfNights(2);
+
+        when(userRepository.findById(999L))
+                .thenReturn(Optional.empty());
+
+        assertThrows(UserNotFoundException.class,
+                () -> bookingService.createBooking(request));
+
+        verify(bookingRepository, never()).save(any(Booking.class));
+    }
+
+    @Test
+    void shouldThrowExceptionWhenPropertyDoesNotExist() {
+        CreateBookingRequest request = new CreateBookingRequest();
+        request.setUserId(1L);
+        request.setPropertyId(999L);
+        request.setNumberOfNights(2);
+
+        User user = new User();
+        user.setId(1L);
+        user.setName("Test User");
+        user.setEmail("test@example.com");
+
+        when(userRepository.findById(1L))
+                .thenReturn(Optional.of(user));
+        when(propertyRepository.findById(999L))
+                .thenReturn(Optional.empty());
+
+        assertThrows(PropertyNotFoundException.class,
+                () -> bookingService.createBooking(request));
+
+        verify(bookingRepository, never()).save(any(Booking.class));
     }
 }
