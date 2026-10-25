@@ -4,6 +4,7 @@ package com.example.controller;
 import com.example.service.BookingService;
 import com.example.dto.BookingResponse;
 import com.example.dto.CreateBookingRequest;
+import com.example.enums.BookingStatus;
 
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -39,13 +41,19 @@ public class BookingController {
         return bookingService.getBookingById(id);
     }
 
-    @GetMapping
-    public Page<BookingResponse> getAllBookings(Pageable pageable) {
-        return bookingService.getAllBookings(pageable);
-    }
-
     @PatchMapping("/{id}/cancel")
     public BookingResponse cancelBooking(@PathVariable Long id) {
         return bookingService.cancelBooking(id);
+    }
+
+    @GetMapping
+    public Page<BookingResponse> getAllBookings(
+            @RequestParam(required = false) BookingStatus status,
+            @RequestParam(required = false) Long userId,
+            @RequestParam(required = false) Long propertyId,
+            Pageable pageable) {
+
+        return bookingService.searchBookings(
+                status, userId, propertyId, pageable);
     }
 }

@@ -17,6 +17,9 @@ import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
 import com.example.repository.UserRepository;
 
+import com.example.repository.BookingSpecifications;
+import org.springframework.data.jpa.domain.Specification;
+
 @Service
 public class BookingServiceImpl implements BookingService {
 
@@ -86,5 +89,20 @@ public class BookingServiceImpl implements BookingService {
                 booking.getProperty().getName(),
                 booking.getNumberOfNights(),
                 booking.getStatus());
+    }
+
+    @Override
+    public Page<BookingResponse> searchBookings(
+            BookingStatus status,
+            Long userId,
+            Long propertyId,
+            Pageable pageable) {
+
+        Specification<Booking> specification = BookingSpecifications.hasStatus(status)
+                .and(BookingSpecifications.hasUserId(userId))
+                .and(BookingSpecifications.hasPropertyId(propertyId));
+
+        return bookingRepository.findAll(specification, pageable)
+                .map(this::toResponse);
     }
 }

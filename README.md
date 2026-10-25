@@ -64,6 +64,84 @@ Response: `404 Not Found`
 {"error":"Booking not found with id: 999"}
 ```
 
+### List and filter bookings
+
+```
+GET /api/bookings
+```
+
+Returns a paginated list of bookings. Supports optional filters, pagination, and sorting.
+
+| Parameter    | Type    | Description                         |
+|--------------|---------|-------------------------------------|
+| `status`     | String  | Filter by booking status            |
+| `userId`     | Long    | Filter by user ID                   |
+| `propertyId` | Long    | Filter by property ID               |
+| `page`       | Integer | Zero-based page number              |
+| `size`       | Integer | Number of results per page          |
+| `sort`       | String  | Field and direction, e.g. `id,desc` |
+
+Supported booking statuses: `PENDING`, `CONFIRMED`, `CANCELLED`.
+
+Get all bookings:
+
+```
+GET /api/bookings
+```
+
+Filter by status:
+
+```
+GET /api/bookings?status=PENDING
+```
+
+Filter by user:
+
+```
+GET /api/bookings?userId=1
+```
+
+Filter by property:
+
+```
+GET /api/bookings?propertyId=1
+```
+
+Combine filters with pagination:
+
+```
+GET /api/bookings?status=PENDING&userId=1&page=0&size=5
+```
+
+Sort by ID in descending order:
+
+```
+GET /api/bookings?page=0&size=5&sort=id,desc
+```
+
+Example response structure:
+
+```json
+{
+  "content": [
+    {
+      "id": 1,
+      "customerName": "Alice",
+      "propertyName": "London Apartment",
+      "numberOfNights": 3,
+      "status": "PENDING"
+    }
+  ],
+  "totalElements": 1,
+  "totalPages": 1,
+  "size": 5,
+  "number": 0,
+  "first": true,
+  "last": true,
+  "empty": false
+}
+```
+
 ## Entity relationships
 
 Each `Booking` references a `User` and a `Property`:

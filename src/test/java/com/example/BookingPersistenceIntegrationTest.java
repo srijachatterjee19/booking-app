@@ -15,6 +15,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
+import com.example.repository.BookingSpecifications;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
 
@@ -67,5 +70,46 @@ class BookingPersistenceIntegrationTest {
                                 retrieved.getUser().getName());
                 assertEquals("Integration Test Property",
                                 retrieved.getProperty().getName());
+        }
+
+        @Test
+        void shouldFilterBookingsByStatusAndUser() {
+                User user = new User();
+                user.setName("Filter Test User");
+                user.setEmail("filter-test@example.com");
+                user = userRepository.saveAndFlush(user);
+
+                Property property = new Property();
+                property.setName("Filter Test Property");
+                property.setLocation("London");
+                property.setNightlyRate(new BigDecimal("120.00"));
+                property = propertyRepository.saveAndFlush(property);
+
+                Booking pending = new Booking();
+                pending.setUser(user);
+                pending.setProperty(property);
+                pending.setNumberOfNights(2);
+                pending.setStatus(BookingStatus.PENDING);
+                bookingRepository.save(pending);
+
+                Booking cancelled = new Booking();
+                cancelled.setUser(user);
+                cancelled.setProperty(property);
+                cancelled.setNumberOfNights(3);
+                cancelled.setStatus(BookingStatus.CANCELLED);
+                bookingRepository.save(cancelled);
+
+                bookingRepository.flush();
+
+                Page<Booking> results = bookingRepository.findAll(
+                                BookingSpecifications.hasStatus(BookingStatus.PENDING)
+                                                .and(BookingSpecifications.hasUserId(user.getId())),
+                                PageRequest.of(0, 5));
+
+                assertEquals(1, results.getTotalElements());
+                assertEquals(BookingStatus.PENDING,
+                                results.getContent().get(0).getStatus());
+                assertEquals(user.getId(),
+                                results.getContent().get(0).getUser().getId());
         }
 }
