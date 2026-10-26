@@ -7,6 +7,7 @@ import com.example.entities.Property;
 import com.example.entities.User;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
+import com.example.exceptions.InvalidBookingStateException;
 import com.example.exceptions.PropertyNotFoundException;
 import com.example.exceptions.UserNotFoundException;
 import com.example.repository.BookingRepository;
@@ -198,7 +199,7 @@ class BookingServiceImplTest {
                 when(bookingRepository.findById(1L))
                                 .thenReturn(Optional.of(booking));
 
-                assertThrows(IllegalStateException.class,
+                assertThrows(InvalidBookingStateException.class,
                                 () -> bookingService.cancelBooking(1L));
 
                 verify(bookingRepository, never()).save(any(Booking.class));
@@ -229,7 +230,7 @@ class BookingServiceImplTest {
                                 .thenReturn(Optional.of(booking));
 
                 assertThrows(
-                                IllegalStateException.class,
+                                InvalidBookingStateException.class,
                                 () -> bookingService.confirmBooking(1L));
 
                 verify(bookingRepository, never()).save(any(Booking.class));
@@ -243,7 +244,7 @@ class BookingServiceImplTest {
                                 .thenReturn(Optional.of(booking));
 
                 assertThrows(
-                                IllegalStateException.class,
+                                InvalidBookingStateException.class,
                                 () -> bookingService.confirmBooking(1L));
 
                 verify(bookingRepository, never()).save(any(Booking.class));

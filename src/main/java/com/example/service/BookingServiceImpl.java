@@ -11,12 +11,12 @@ import com.example.entities.Property;
 import com.example.entities.User;
 import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
+import com.example.exceptions.InvalidBookingStateException;
 import com.example.exceptions.PropertyNotFoundException;
 import com.example.exceptions.UserNotFoundException;
 import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
 import com.example.repository.UserRepository;
-
 import com.example.repository.BookingSpecifications;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -68,7 +68,7 @@ public class BookingServiceImpl implements BookingService {
                 .orElseThrow(() -> new BookingNotFoundException(id));
 
         if (booking.getStatus() == BookingStatus.CANCELLED) {
-            throw new IllegalStateException(
+            throw new InvalidBookingStateException(
                     "Booking is already cancelled");
         }
 
@@ -112,7 +112,7 @@ public class BookingServiceImpl implements BookingService {
                 .orElseThrow(() -> new BookingNotFoundException(id));
 
         if (booking.getStatus() != BookingStatus.PENDING) {
-            throw new IllegalStateException(
+            throw new InvalidBookingStateException(
                     "Only pending bookings can be confirmed");
         }
 

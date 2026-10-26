@@ -49,4 +49,13 @@ public class GlobalExceptionHandler {
                                 .badRequest()
                                 .body(Map.of("error", errors));
         }
+
+        @ExceptionHandler(InvalidBookingStateException.class)
+        public ResponseEntity<Map<String, String>> handleInvalidBookingState(
+                        InvalidBookingStateException ex) {
+
+                return ResponseEntity
+                                .status(HttpStatus.CONFLICT)
+                                .body(Map.of("error", ex.getMessage()));
+        }
 }
