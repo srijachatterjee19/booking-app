@@ -22,5 +22,7 @@ public interface BookingService {
             Long propertyId,
             Pageable pageable);
 
+    BookingResponse confirmBooking(Long id);
+
     BookingResponse cancelBooking(Long id);
 }

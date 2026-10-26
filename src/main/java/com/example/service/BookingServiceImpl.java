@@ -105,4 +105,19 @@ public class BookingServiceImpl implements BookingService {
         return bookingRepository.findAll(specification, pageable)
                 .map(this::toResponse);
     }
+
+    @Override
+    public BookingResponse confirmBooking(Long id) {
+        Booking booking = bookingRepository.findById(id)
+                .orElseThrow(() -> new BookingNotFoundException(id));
+
+        if (booking.getStatus() != BookingStatus.PENDING) {
+            throw new IllegalStateException(
+                    "Only pending bookings can be confirmed");
+        }
+
+        booking.setStatus(BookingStatus.CONFIRMED);
+
+        return toResponse(bookingRepository.save(booking));
+    }
 }

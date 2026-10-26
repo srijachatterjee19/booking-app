@@ -34,173 +34,230 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class BookingServiceImplTest {
 
-    @Mock
-    private BookingRepository bookingRepository;
+        @Mock
+        private BookingRepository bookingRepository;
 
-    @Mock
-    private UserRepository userRepository;
+        @Mock
+        private UserRepository userRepository;
 
-    @Mock
-    private PropertyRepository propertyRepository;
+        @Mock
+        private PropertyRepository propertyRepository;
 
-    private BookingService bookingService;
+        private BookingService bookingService;
 
-    @BeforeEach
-    void setUp() {
-        bookingService = new BookingServiceImpl(
-                bookingRepository,
-                userRepository,
-                propertyRepository);
-    }
+        @BeforeEach
+        void setUp() {
+                bookingService = new BookingServiceImpl(
+                                bookingRepository,
+                                userRepository,
+                                propertyRepository);
+        }
 
-    private Booking createBooking(Long id, BookingStatus status) {
-        Booking booking = new Booking();
-        booking.setId(id);
-        booking.setUser(new User());
-        booking.setProperty(new Property());
-        booking.setNumberOfNights(3);
-        booking.setStatus(status);
+        private Booking createBooking(Long id, BookingStatus status) {
+                Booking booking = new Booking();
+                booking.setId(id);
+                booking.setUser(new User());
+                booking.setProperty(new Property());
+                booking.setNumberOfNights(3);
+                booking.setStatus(status);
 
-        booking.getUser().setName("Alice");
-        booking.getProperty().setName("London Apartment");
+                booking.getUser().setName("Alice");
+                booking.getProperty().setName("London Apartment");
 
-        return booking;
-    }
+                return booking;
+        }
 
-    @Test
-    void shouldCreateBookingWithPendingStatus() {
-        CreateBookingRequest request = new CreateBookingRequest(1L, 2L, 3);
+        @Test
+        void shouldCreateBookingWithPendingStatus() {
+                CreateBookingRequest request = new CreateBookingRequest(1L, 2L, 3);
 
-        User user = new User();
-        user.setId(1L);
-        user.setName("Alice");
-        user.setEmail("alice@example.com");
+                User user = new User();
+                user.setId(1L);
+                user.setName("Alice");
+                user.setEmail("alice@example.com");
 
-        Property property = new Property();
-        property.setId(2L);
-        property.setName("London Apartment");
+                Property property = new Property();
+                property.setId(2L);
+                property.setName("London Apartment");
 
-        when(userRepository.findById(1L))
-                .thenReturn(Optional.of(user));
+                when(userRepository.findById(1L))
+                                .thenReturn(Optional.of(user));
 
-        when(propertyRepository.findById(2L))
-                .thenReturn(Optional.of(property));
+                when(propertyRepository.findById(2L))
+                                .thenReturn(Optional.of(property));
 
-        when(bookingRepository.save(any(Booking.class)))
-                .thenAnswer(invocation -> {
-                    Booking saved = invocation.getArgument(0);
-                    saved.setId(1L);
-                    return saved;
-                });
+                when(bookingRepository.save(any(Booking.class)))
+                                .thenAnswer(invocation -> {
+                                        Booking saved = invocation.getArgument(0);
+                                        saved.setId(1L);
+                                        return saved;
+                                });
 
-        BookingResponse created = bookingService.createBooking(request);
+                BookingResponse created = bookingService.createBooking(request);
 
-        assertEquals(1L, created.getId());
-        assertEquals("Alice", created.getCustomerName());
-        assertEquals("London Apartment", created.getPropertyName());
-        assertEquals(3, created.getNumberOfNights());
-        assertEquals(BookingStatus.PENDING, created.getStatus());
+                assertEquals(1L, created.getId());
+                assertEquals("Alice", created.getCustomerName());
+                assertEquals("London Apartment", created.getPropertyName());
+                assertEquals(3, created.getNumberOfNights());
+                assertEquals(BookingStatus.PENDING, created.getStatus());
 
-        verify(bookingRepository).save(any(Booking.class));
-    }
+                verify(bookingRepository).save(any(Booking.class));
+        }
 
-    @Test
-    void shouldRetrieveExistingBooking() {
-        Booking booking = createBooking(1L, BookingStatus.PENDING);
-        when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
+        @Test
+        void shouldRetrieveExistingBooking() {
+                Booking booking = createBooking(1L, BookingStatus.PENDING);
+                when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
 
-        BookingResponse retrieved = bookingService.getBookingById(1L);
+                BookingResponse retrieved = bookingService.getBookingById(1L);
 
-        assertNotNull(retrieved);
-        assertEquals("Alice", retrieved.getCustomerName());
-    }
+                assertNotNull(retrieved);
+                assertEquals("Alice", retrieved.getCustomerName());
+        }
 
-    @Test
-    void shouldThrowExceptionWhenBookingDoesNotExist() {
-        when(bookingRepository.findById(999L)).thenReturn(Optional.empty());
+        @Test
+        void shouldThrowExceptionWhenBookingDoesNotExist() {
+                when(bookingRepository.findById(999L)).thenReturn(Optional.empty());
 
-        BookingNotFoundException exception = assertThrows(
-                BookingNotFoundException.class,
-                () -> bookingService.getBookingById(999L));
+                BookingNotFoundException exception = assertThrows(
+                                BookingNotFoundException.class,
+                                () -> bookingService.getBookingById(999L));
 
-        assertEquals(
-                "Booking not found with id: 999",
-                exception.getMessage());
-    }
+                assertEquals(
+                                "Booking not found with id: 999",
+                                exception.getMessage());
+        }
 
-    @Test
-    void shouldCancelBooking() {
-        Booking booking = createBooking(1L, BookingStatus.PENDING);
-        when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
-        when(bookingRepository.save(booking)).thenReturn(booking);
+        @Test
+        void shouldCancelBooking() {
+                Booking booking = createBooking(1L, BookingStatus.PENDING);
+                when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
+                when(bookingRepository.save(booking)).thenReturn(booking);
 
-        BookingResponse cancelled = bookingService.cancelBooking(1L);
+                BookingResponse cancelled = bookingService.cancelBooking(1L);
 
-        assertEquals(BookingStatus.CANCELLED, cancelled.getStatus());
-        verify(bookingRepository).save(booking);
-    }
+                assertEquals(BookingStatus.CANCELLED, cancelled.getStatus());
+                verify(bookingRepository).save(booking);
+        }
 
-    @Test
-    void shouldReturnAllBookings() {
-        Pageable pageable = PageRequest.of(0, 10);
-        when(bookingRepository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(
-                createBooking(1L, BookingStatus.PENDING),
-                createBooking(2L, BookingStatus.PENDING))));
+        @Test
+        void shouldReturnAllBookings() {
+                Pageable pageable = PageRequest.of(0, 10);
+                when(bookingRepository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(
+                                createBooking(1L, BookingStatus.PENDING),
+                                createBooking(2L, BookingStatus.PENDING))));
 
-        Page<BookingResponse> bookings = bookingService.getAllBookings(pageable);
+                Page<BookingResponse> bookings = bookingService.getAllBookings(pageable);
 
-        assertEquals(2, bookings.getContent().size());
-    }
+                assertEquals(2, bookings.getContent().size());
+        }
 
-    @Test
-    void shouldThrowExceptionWhenUserDoesNotExist() {
-        CreateBookingRequest request = new CreateBookingRequest();
-        request.setUserId(999L);
-        request.setPropertyId(1L);
-        request.setNumberOfNights(2);
+        @Test
+        void shouldThrowExceptionWhenUserDoesNotExist() {
+                CreateBookingRequest request = new CreateBookingRequest();
+                request.setUserId(999L);
+                request.setPropertyId(1L);
+                request.setNumberOfNights(2);
 
-        when(userRepository.findById(999L))
-                .thenReturn(Optional.empty());
+                when(userRepository.findById(999L))
+                                .thenReturn(Optional.empty());
 
-        assertThrows(UserNotFoundException.class,
-                () -> bookingService.createBooking(request));
+                assertThrows(UserNotFoundException.class,
+                                () -> bookingService.createBooking(request));
 
-        verify(bookingRepository, never()).save(any(Booking.class));
-    }
+                verify(bookingRepository, never()).save(any(Booking.class));
+        }
 
-    @Test
-    void shouldThrowExceptionWhenPropertyDoesNotExist() {
-        CreateBookingRequest request = new CreateBookingRequest();
-        request.setUserId(1L);
-        request.setPropertyId(999L);
-        request.setNumberOfNights(2);
+        @Test
+        void shouldThrowExceptionWhenPropertyDoesNotExist() {
+                CreateBookingRequest request = new CreateBookingRequest();
+                request.setUserId(1L);
+                request.setPropertyId(999L);
+                request.setNumberOfNights(2);
 
-        User user = new User();
-        user.setId(1L);
-        user.setName("Test User");
-        user.setEmail("test@example.com");
+                User user = new User();
+                user.setId(1L);
+                user.setName("Test User");
+                user.setEmail("test@example.com");
 
-        when(userRepository.findById(1L))
-                .thenReturn(Optional.of(user));
-        when(propertyRepository.findById(999L))
-                .thenReturn(Optional.empty());
+                when(userRepository.findById(1L))
+                                .thenReturn(Optional.of(user));
+                when(propertyRepository.findById(999L))
+                                .thenReturn(Optional.empty());
 
-        assertThrows(PropertyNotFoundException.class,
-                () -> bookingService.createBooking(request));
+                assertThrows(PropertyNotFoundException.class,
+                                () -> bookingService.createBooking(request));
 
-        verify(bookingRepository, never()).save(any(Booking.class));
-    }
+                verify(bookingRepository, never()).save(any(Booking.class));
+        }
 
-    @Test
-    void shouldThrowExceptionWhenCancellingAlreadyCancelledBooking() {
-        Booking booking = createBooking(1L, BookingStatus.CANCELLED);
+        @Test
+        void shouldThrowExceptionWhenCancellingAlreadyCancelledBooking() {
+                Booking booking = createBooking(1L, BookingStatus.CANCELLED);
 
-        when(bookingRepository.findById(1L))
-                .thenReturn(Optional.of(booking));
+                when(bookingRepository.findById(1L))
+                                .thenReturn(Optional.of(booking));
 
-        assertThrows(IllegalStateException.class,
-                () -> bookingService.cancelBooking(1L));
+                assertThrows(IllegalStateException.class,
+                                () -> bookingService.cancelBooking(1L));
 
-        verify(bookingRepository, never()).save(any(Booking.class));
-    }
+                verify(bookingRepository, never()).save(any(Booking.class));
+        }
+
+        @Test
+        void shouldConfirmPendingBooking() {
+                Booking booking = createBooking(1L, BookingStatus.PENDING);
+
+                when(bookingRepository.findById(1L))
+                                .thenReturn(Optional.of(booking));
+                when(bookingRepository.save(any(Booking.class)))
+                                .thenAnswer(invocation -> invocation.getArgument(0));
+
+                BookingResponse response = bookingService.confirmBooking(1L);
+
+                assertEquals(BookingStatus.CONFIRMED, booking.getStatus());
+                assertEquals(BookingStatus.CONFIRMED, response.getStatus());
+
+                verify(bookingRepository).save(booking);
+        }
+
+        @Test
+        void shouldRejectConfirmingAlreadyConfirmedBooking() {
+                Booking booking = createBooking(1L, BookingStatus.CONFIRMED);
+
+                when(bookingRepository.findById(1L))
+                                .thenReturn(Optional.of(booking));
+
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> bookingService.confirmBooking(1L));
+
+                verify(bookingRepository, never()).save(any(Booking.class));
+        }
+
+        @Test
+        void shouldRejectConfirmingCancelledBooking() {
+                Booking booking = createBooking(1L, BookingStatus.CANCELLED);
+
+                when(bookingRepository.findById(1L))
+                                .thenReturn(Optional.of(booking));
+
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> bookingService.confirmBooking(1L));
+
+                verify(bookingRepository, never()).save(any(Booking.class));
+        }
+
+        @Test
+        void shouldThrowExceptionWhenConfirmingNonexistentBooking() {
+                when(bookingRepository.findById(99L))
+                                .thenReturn(Optional.empty());
+
+                assertThrows(
+                                BookingNotFoundException.class,
+                                () -> bookingService.confirmBooking(99L));
+
+                verify(bookingRepository, never()).save(any(Booking.class));
+        }
 }

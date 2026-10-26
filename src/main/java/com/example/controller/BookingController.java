@@ -56,4 +56,9 @@ public class BookingController {
         return bookingService.searchBookings(
                 status, userId, propertyId, pageable);
     }
+
+    @PostMapping("/{id}/confirm")
+    public BookingResponse confirmBooking(@PathVariable Long id) {
+        return bookingService.confirmBooking(id);
+    }
 }
