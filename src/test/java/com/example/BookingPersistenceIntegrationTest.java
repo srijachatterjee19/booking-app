@@ -9,7 +9,8 @@ import com.example.enums.BookingStatus;
 import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
 import com.example.repository.UserRepository;
-
+import jakarta.persistence.EntityManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,6 +28,11 @@ import static org.junit.jupiter.api.Assertions.*;
 @ActiveProfiles("test")
 @Transactional
 class BookingPersistenceIntegrationTest {
+        @Autowired
+        private TransactionTemplate transactionTemplate;
+
+        @Autowired
+        private EntityManager entityManager;
 
         @Autowired
         private BookingRepository bookingRepository;
@@ -111,5 +117,39 @@ class BookingPersistenceIntegrationTest {
                                 results.getContent().get(0).getStatus());
                 assertEquals(user.getId(),
                                 results.getContent().get(0).getUser().getId());
+        }
+
+        @Test
+        void shouldPersistBookingStatusAfterConfirmation() {
+                User user = new User();
+                user.setName("Transaction Test User");
+                user.setEmail("transaction-test@example.com");
+                user = userRepository.save(user);
+
+                Property property = new Property();
+                property.setName("Transaction Test Property");
+                property.setLocation("London");
+                property.setNightlyRate(new BigDecimal("120.00"));
+                property = propertyRepository.save(property);
+
+                Booking booking = new Booking();
+                booking.setUser(user);
+                booking.setProperty(property);
+                booking.setNumberOfNights(2);
+                booking.setStatus(BookingStatus.PENDING);
+                booking = bookingRepository.saveAndFlush(booking);
+
+                Long bookingId = booking.getId();
+
+                booking.setStatus(BookingStatus.CONFIRMED);
+                bookingRepository.saveAndFlush(booking);
+
+                bookingRepository.flush();
+                entityManager.clear();
+
+                Booking reloaded = bookingRepository.findById(bookingId)
+                                .orElseThrow();
+
+                assertEquals(BookingStatus.CONFIRMED, reloaded.getStatus());
         }
 }
