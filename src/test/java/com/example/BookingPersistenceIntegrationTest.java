@@ -21,6 +21,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -59,7 +60,7 @@ class BookingPersistenceIntegrationTest {
                 Booking booking = new Booking();
                 booking.setUser(user);
                 booking.setProperty(property);
-                booking.setNumberOfNights(2);
+                booking.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
                 booking.setStatus(BookingStatus.PENDING);
 
                 Booking saved = bookingRepository.saveAndFlush(booking);
@@ -94,14 +95,14 @@ class BookingPersistenceIntegrationTest {
                 Booking pending = new Booking();
                 pending.setUser(user);
                 pending.setProperty(property);
-                pending.setNumberOfNights(2);
+                pending.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
                 pending.setStatus(BookingStatus.PENDING);
                 bookingRepository.save(pending);
 
                 Booking cancelled = new Booking();
                 cancelled.setUser(user);
                 cancelled.setProperty(property);
-                cancelled.setNumberOfNights(3);
+                cancelled.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4));
                 cancelled.setStatus(BookingStatus.CANCELLED);
                 bookingRepository.save(cancelled);
 
@@ -135,7 +136,7 @@ class BookingPersistenceIntegrationTest {
                 Booking booking = new Booking();
                 booking.setUser(user);
                 booking.setProperty(property);
-                booking.setNumberOfNights(2);
+                booking.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
                 booking.setStatus(BookingStatus.PENDING);
                 booking = bookingRepository.saveAndFlush(booking);
 

@@ -23,6 +23,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -59,7 +60,7 @@ class BookingServiceImplTest {
                 booking.setId(id);
                 booking.setUser(new User());
                 booking.setProperty(new Property());
-                booking.setNumberOfNights(3);
+                booking.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4));
                 booking.setStatus(status);
 
                 booking.getUser().setName("Alice");
@@ -70,7 +71,8 @@ class BookingServiceImplTest {
 
         @Test
         void shouldCreateBookingWithPendingStatus() {
-                CreateBookingRequest request = new CreateBookingRequest(1L, 2L, 3);
+                CreateBookingRequest request = new CreateBookingRequest(1L, 2L,
+                                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 4));
 
                 User user = new User();
                 user.setId(1L);
@@ -158,7 +160,8 @@ class BookingServiceImplTest {
                 CreateBookingRequest request = new CreateBookingRequest();
                 request.setUserId(999L);
                 request.setPropertyId(1L);
-                request.setNumberOfNights(2);
+                request.setCheckInDate(LocalDate.of(2026, 12, 1));
+                request.setCheckOutDate(LocalDate.of(2026, 12, 3));
 
                 when(userRepository.findById(999L))
                                 .thenReturn(Optional.empty());
@@ -174,7 +177,8 @@ class BookingServiceImplTest {
                 CreateBookingRequest request = new CreateBookingRequest();
                 request.setUserId(1L);
                 request.setPropertyId(999L);
-                request.setNumberOfNights(2);
+                request.setCheckInDate(LocalDate.of(2026, 12, 1));
+                request.setCheckOutDate(LocalDate.of(2026, 12, 3));
 
                 User user = new User();
                 user.setId(1L);

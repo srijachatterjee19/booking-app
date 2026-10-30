@@ -17,6 +17,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -55,7 +57,7 @@ class BookingControllerIntegrationTest {
         Booking booking = new Booking();
         booking.setUser(user);
         booking.setProperty(property);
-        booking.setNumberOfNights(2);
+        booking.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
         booking.setStatus(BookingStatus.PENDING);
         booking = bookingRepository.save(booking);
 
@@ -81,7 +83,7 @@ class BookingControllerIntegrationTest {
         Booking booking = new Booking();
         booking.setUser(user);
         booking.setProperty(property);
-        booking.setNumberOfNights(2);
+        booking.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
         booking.setStatus(BookingStatus.CANCELLED);
         booking = bookingRepository.save(booking);
 

@@ -49,7 +49,7 @@ public class BookingServiceImpl implements BookingService {
         Booking booking = new Booking();
         booking.setUser(user);
         booking.setProperty(property);
-        booking.setNumberOfNights(request.getNumberOfNights());
+        booking.setStayDates(request.getCheckInDate(), request.getCheckOutDate());
         booking.setStatus(BookingStatus.PENDING);
         return toResponse(bookingRepository.save(booking));
     }
@@ -91,6 +91,8 @@ public class BookingServiceImpl implements BookingService {
                 booking.getId(),
                 booking.getUser().getName(),
                 booking.getProperty().getName(),
+                booking.getCheckInDate(),
+                booking.getCheckOutDate(),
                 booking.getNumberOfNights(),
                 booking.getStatus());
     }
