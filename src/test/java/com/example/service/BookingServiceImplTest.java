@@ -86,7 +86,7 @@ class BookingServiceImplTest {
                 when(userRepository.findById(1L))
                                 .thenReturn(Optional.of(user));
 
-                when(propertyRepository.findById(2L))
+                when(propertyRepository.findByIdForUpdate(2L))
                                 .thenReturn(Optional.of(property));
 
                 when(bookingRepository.save(any(Booking.class)))
@@ -187,7 +187,7 @@ class BookingServiceImplTest {
 
                 when(userRepository.findById(1L))
                                 .thenReturn(Optional.of(user));
-                when(propertyRepository.findById(999L))
+                when(propertyRepository.findByIdForUpdate(999L))
                                 .thenReturn(Optional.empty());
 
                 assertThrows(PropertyNotFoundException.class,

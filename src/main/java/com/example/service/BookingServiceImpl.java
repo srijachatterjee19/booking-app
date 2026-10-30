@@ -46,7 +46,9 @@ public class BookingServiceImpl implements BookingService {
         User user = userRepository.findById(request.getUserId())
                 .orElseThrow(() -> new UserNotFoundException(request.getUserId()));
 
-        Property property = propertyRepository.findById(request.getPropertyId())
+        // Locks the property row until this transaction ends, so concurrent
+        // bookings for the same property run the availability check one at a time.
+        Property property = propertyRepository.findByIdForUpdate(request.getPropertyId())
                 .orElseThrow(() -> new PropertyNotFoundException(request.getPropertyId()));
 
         List<BookingStatus> activeStatuses = List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED);
