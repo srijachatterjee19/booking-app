@@ -13,6 +13,7 @@ import com.example.enums.BookingStatus;
 import com.example.exceptions.BookingNotFoundException;
 import com.example.exceptions.InvalidBookingStateException;
 import com.example.exceptions.PropertyNotFoundException;
+import com.example.exceptions.PropertyUnavailableException;
 import com.example.exceptions.UserNotFoundException;
 import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
@@ -20,6 +21,8 @@ import com.example.repository.UserRepository;
 import com.example.repository.BookingSpecifications;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 @Service
 @Transactional(readOnly = true)
@@ -45,6 +48,19 @@ public class BookingServiceImpl implements BookingService {
 
         Property property = propertyRepository.findById(request.getPropertyId())
                 .orElseThrow(() -> new PropertyNotFoundException(request.getPropertyId()));
+
+        List<BookingStatus> activeStatuses = List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED);
+
+        boolean overlapping = bookingRepository.existsOverlappingBooking(
+                property.getId(),
+                request.getCheckInDate(),
+                request.getCheckOutDate(),
+                activeStatuses);
+
+        if (overlapping) {
+            throw new PropertyUnavailableException(
+                    property.getId(), request.getCheckInDate(), request.getCheckOutDate());
+        }
 
         Booking booking = new Booking();
         booking.setUser(user);

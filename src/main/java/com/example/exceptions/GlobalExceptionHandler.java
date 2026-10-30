@@ -58,4 +58,13 @@ public class GlobalExceptionHandler {
                                 .status(HttpStatus.CONFLICT)
                                 .body(Map.of("error", ex.getMessage()));
         }
+
+        @ExceptionHandler(PropertyUnavailableException.class)
+        public ResponseEntity<Map<String, String>> handlePropertyUnavailable(
+                        PropertyUnavailableException ex) {
+
+                return ResponseEntity
+                                .status(HttpStatus.CONFLICT)
+                                .body(Map.of("error", ex.getMessage()));
+        }
 }
