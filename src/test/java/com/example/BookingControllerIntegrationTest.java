@@ -9,6 +9,7 @@ import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
 import com.example.repository.UserRepository;
 
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -18,7 +19,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.UUID;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -40,6 +43,9 @@ class BookingControllerIntegrationTest {
 
     @Autowired
     private PropertyRepository propertyRepository;
+
+    @Autowired
+    private EntityManager entityManager;
 
     @Test
     void shouldConfirmPendingBooking() throws Exception {
@@ -91,5 +97,41 @@ class BookingControllerIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error")
                         .value("Only pending bookings can be confirmed"));
+    }
+
+    @Test
+    void shouldListBookings() throws Exception {
+        // A different user and property per booking, so lazy loading
+        // has to fetch each one separately.
+        for (int i = 1; i <= 3; i++) {
+            User user = new User();
+            user.setName("List Test User " + i);
+            user.setEmail("list-test-" + UUID.randomUUID() + "@example.com");
+            user = userRepository.save(user);
+
+            Property property = new Property();
+            property.setName("List Test Property " + i);
+            property.setLocation("London");
+            property.setNightlyRate(new java.math.BigDecimal("120.00"));
+            property = propertyRepository.save(property);
+
+            Booking booking = new Booking();
+            booking.setUser(user);
+            booking.setProperty(property);
+            booking.setStayDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
+            booking.setStatus(BookingStatus.PENDING);
+            bookingRepository.save(booking);
+        }
+
+        // Write the data, then empty the persistence context so the request
+        // has to load everything from the database, as a real request would.
+        entityManager.flush();
+        entityManager.clear();
+
+        System.out.println("===== GET /api/bookings: SQL START =====");
+        mockMvc.perform(get("/api/bookings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(3));
+        System.out.println("===== GET /api/bookings: SQL END =====");
     }
 }
