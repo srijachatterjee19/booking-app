@@ -5,10 +5,13 @@ import com.example.service.BookingService;
 import com.example.dto.BookingResponse;
 import com.example.dto.CreateBookingRequest;
 import com.example.enums.BookingStatus;
+import com.example.web.SortValidator;
 
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.SortDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -20,14 +23,21 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Set;
+
 @RestController
 @RequestMapping("/api/bookings")
 public class BookingController {
 
-    private final BookingService bookingService;
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "id", "checkInDate", "checkOutDate", "numberOfNights", "status");
 
-    public BookingController(BookingService bookingService) {
+    private final BookingService bookingService;
+    private final SortValidator sortValidator;
+
+    public BookingController(BookingService bookingService, SortValidator sortValidator) {
         this.bookingService = bookingService;
+        this.sortValidator = sortValidator;
     }
 
     @PostMapping
@@ -51,7 +61,11 @@ public class BookingController {
             @RequestParam(required = false) BookingStatus status,
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) Long propertyId,
-            Pageable pageable) {
+            // Used only when the request has no sort parameter, so offset
+            // pagination always has a deterministic order.
+            @SortDefault(sort = "id", direction = Sort.Direction.ASC) Pageable pageable) {
+
+        sortValidator.validate(pageable, ALLOWED_SORT_FIELDS);
 
         return bookingService.searchBookings(
                 status, userId, propertyId, pageable);

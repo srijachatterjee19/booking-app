@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -133,5 +134,108 @@ class BookingControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(3));
         System.out.println("===== GET /api/bookings: SQL END =====");
+    }
+
+    @Test
+    void shouldDefaultToSortingBookingsByIdAscending() throws Exception {
+        User user = createUser();
+        Property property = createProperty();
+
+        // Check-in dates run backwards, so date order differs from id order.
+        // Ids are generated in insertion order: first < second < third.
+        Booking first = createBooking(user, property, LocalDate.of(2026, 12, 20), BookingStatus.PENDING);
+        Booking second = createBooking(user, property, LocalDate.of(2026, 12, 10), BookingStatus.PENDING);
+        Booking third = createBooking(user, property, LocalDate.of(2026, 12, 1), BookingStatus.PENDING);
+        assertTrue(first.getId() < second.getId() && second.getId() < third.getId());
+
+        mockMvc.perform(get("/api/bookings")
+                        .param("propertyId", property.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(3))
+                .andExpect(jsonPath("$.content[0].id").value(first.getId()))
+                .andExpect(jsonPath("$.content[1].id").value(second.getId()))
+                .andExpect(jsonPath("$.content[2].id").value(third.getId()));
+    }
+
+    @Test
+    void shouldSortBookingsByCheckInDateDescending() throws Exception {
+        User user = createUser();
+        Property property = createProperty();
+
+        // Inserted out of date order, so id order differs from the expected order.
+        Booking middle = createBooking(user, property, LocalDate.of(2026, 12, 10), BookingStatus.PENDING);
+        Booking earliest = createBooking(user, property, LocalDate.of(2026, 12, 1), BookingStatus.PENDING);
+        Booking latest = createBooking(user, property, LocalDate.of(2026, 12, 20), BookingStatus.PENDING);
+
+        mockMvc.perform(get("/api/bookings")
+                        .param("propertyId", property.getId().toString())
+                        .param("sort", "checkInDate,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(3))
+                .andExpect(jsonPath("$.content[0].checkInDate").value("2026-12-20"))
+                .andExpect(jsonPath("$.content[1].checkInDate").value("2026-12-10"))
+                .andExpect(jsonPath("$.content[2].checkInDate").value("2026-12-01"))
+                .andExpect(jsonPath("$.content[0].id").value(latest.getId()))
+                .andExpect(jsonPath("$.content[1].id").value(middle.getId()))
+                .andExpect(jsonPath("$.content[2].id").value(earliest.getId()));
+    }
+
+    @Test
+    void shouldSupportMultipleSortFields() throws Exception {
+        User user = createUser();
+        Property property = createProperty();
+
+        Booking confirmedLate = createBooking(user, property, LocalDate.of(2026, 12, 20), BookingStatus.CONFIRMED);
+        Booking pendingLate = createBooking(user, property, LocalDate.of(2026, 12, 15), BookingStatus.PENDING);
+        Booking confirmedEarly = createBooking(user, property, LocalDate.of(2026, 12, 5), BookingStatus.CONFIRMED);
+        Booking pendingEarly = createBooking(user, property, LocalDate.of(2026, 12, 10), BookingStatus.PENDING);
+
+        // status desc first (PENDING before CONFIRMED, as stored strings),
+        // then checkInDate asc within each status. This order differs from
+        // both id order and check-in date order alone.
+        mockMvc.perform(get("/api/bookings")
+                        .param("propertyId", property.getId().toString())
+                        .param("sort", "status,desc")
+                        .param("sort", "checkInDate,asc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(4))
+                // Primary sort: status descending
+                .andExpect(jsonPath("$.content[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.content[1].status").value("PENDING"))
+                .andExpect(jsonPath("$.content[2].status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.content[3].status").value("CONFIRMED"))
+                // Secondary sort: check-in date ascending within each status
+                .andExpect(jsonPath("$.content[0].checkInDate").value("2026-12-10"))
+                .andExpect(jsonPath("$.content[1].checkInDate").value("2026-12-15"))
+                .andExpect(jsonPath("$.content[2].checkInDate").value("2026-12-05"))
+                .andExpect(jsonPath("$.content[3].checkInDate").value("2026-12-20"))
+                .andExpect(jsonPath("$.content[0].id").value(pendingEarly.getId()))
+                .andExpect(jsonPath("$.content[1].id").value(pendingLate.getId()))
+                .andExpect(jsonPath("$.content[2].id").value(confirmedEarly.getId()))
+                .andExpect(jsonPath("$.content[3].id").value(confirmedLate.getId()));
+    }
+
+    private User createUser() {
+        User user = new User();
+        user.setName("Sort Test User");
+        user.setEmail("sort-test-" + UUID.randomUUID() + "@example.com");
+        return userRepository.save(user);
+    }
+
+    private Property createProperty() {
+        Property property = new Property();
+        property.setName("Sort Test Property");
+        property.setLocation("London");
+        property.setNightlyRate(new java.math.BigDecimal("120.00"));
+        return propertyRepository.save(property);
+    }
+
+    private Booking createBooking(User user, Property property, LocalDate checkIn, BookingStatus status) {
+        Booking booking = new Booking();
+        booking.setUser(user);
+        booking.setProperty(property);
+        booking.setStayDates(checkIn, checkIn.plusDays(2));
+        booking.setStatus(status);
+        return bookingRepository.saveAndFlush(booking);
     }
 }

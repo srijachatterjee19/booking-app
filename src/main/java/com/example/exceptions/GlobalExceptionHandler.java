@@ -1,6 +1,8 @@
 
 package com.example.exceptions;
 
+import com.example.web.InvalidSortFieldException;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -66,5 +68,27 @@ public class GlobalExceptionHandler {
                 return ResponseEntity
                                 .status(HttpStatus.CONFLICT)
                                 .body(Map.of("error", ex.getMessage()));
+        }
+
+        @ExceptionHandler(InvalidSortFieldException.class)
+        public ResponseEntity<Map<String, String>> handleInvalidSortField(
+                        InvalidSortFieldException ex) {
+
+                return ResponseEntity
+                                .badRequest()
+                                .body(Map.of("error", ex.getMessage()));
+        }
+
+        // Defensive fallback only: SortValidator should reject bad sort fields
+        // before the repository runs. This keeps anything it misses from
+        // surfacing as a 500.
+        @ExceptionHandler(PropertyReferenceException.class)
+        public ResponseEntity<Map<String, String>> handlePropertyReference(
+                        PropertyReferenceException ex) {
+
+                return ResponseEntity
+                                .badRequest()
+                                .body(Map.of("error", "Invalid sort field '"
+                                                + ex.getPropertyName() + "'"));
         }
 }
