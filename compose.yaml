@@ -3,16 +3,19 @@ services:
   postgres:
     image: postgres:16
     container_name: booking-postgres
+    # Credentials come from .env (read automatically by Docker Compose)
+    # or the shell environment. Compose stops with an error if either is unset.
     environment:
       POSTGRES_DB: booking_db
-      POSTGRES_USER: booking_user
-      POSTGRES_PASSWORD: local_dev_password
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is not set}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set}
     ports:
       - "5433:5432"
     volumes:
       - booking_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U booking_user -d booking_db"]
+      # $$ defers expansion to the container, which has POSTGRES_USER/POSTGRES_DB set
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
