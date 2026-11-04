@@ -1,0 +1,76 @@
+name: Booking API CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+# Read-only token: this workflow only checks out code and builds.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+
+    # PostgreSQL 16 runs as a service container for the integration tests.
+    # The credentials are throwaway values for this disposable CI database only:
+    # it starts empty, is reachable only from this job, and is destroyed when the
+    # job ends. They are not the real database credentials.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: booking_test_db
+          POSTGRES_USER: booking_ci
+          POSTGRES_PASSWORD: booking_ci_password
+        ports:
+          # The job runs directly on the runner, so it reaches the service
+          # through a published port on localhost. CI uses 5432; locally,
+          # docker compose publishes PostgreSQL on 5433 instead.
+          - 5432:5432
+        # Steps start only once PostgreSQL accepts connections.
+        options: >-
+          --health-cmd "pg_isready -U booking_ci -d booking_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # Variables read by application-test.properties. There is no .env file in
+    # CI (it is gitignored), so they are supplied here instead.
+    env:
+      TEST_DB_URL: jdbc:postgresql://localhost:5432/booking_test_db
+      DB_USERNAME: booking_ci
+      DB_PASSWORD: booking_ci_password
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      # clean: start from an empty target/, so nothing stale from a cache leaks in.
+      # verify: runs the whole lifecycle up to verify (compile, unit and
+      # integration tests, package), not just compiling and packaging.
+      - name: Build and run tests
+        run: ./mvnw -B clean verify
+
+  docker:
+    name: Build Docker image
+    runs-on: ubuntu-latest
+    # Only build the image once the tests have passed.
+    needs: test
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t booking-api:ci .
