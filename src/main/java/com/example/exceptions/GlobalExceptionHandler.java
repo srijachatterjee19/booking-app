@@ -2,9 +2,15 @@
 package com.example.exceptions;
 
 import com.example.web.InvalidSortFieldException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -14,6 +20,8 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+        private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
         @ExceptionHandler(BookingNotFoundException.class)
         public ResponseEntity<Map<String, String>> handleBookingNotFound(
@@ -90,5 +98,42 @@ public class GlobalExceptionHandler {
                                 .badRequest()
                                 .body(Map.of("error", "Invalid sort field '"
                                                 + ex.getPropertyName() + "'"));
+        }
+
+        // Catch-all for anything the handlers above don't cover.
+        @ExceptionHandler(Exception.class)
+        public ResponseEntity<Map<String, String>> handleUnexpected(Exception ex) {
+
+                // Spring MVC's own client errors keep their 4xx status rather
+                // than being turned into 500s. Malformed JSON and bad parameter
+                // types (e.g. ?status=FOO) don't carry a status, so map them here.
+                if (ex instanceof HttpMessageNotReadableException
+                                || ex instanceof TypeMismatchException) {
+                        return ResponseEntity
+                                        .badRequest()
+                                        .body(Map.of("error", "Bad Request"));
+                }
+
+                // Others (unknown URL, wrong method, unsupported media type, ...)
+                // implement ErrorResponse and carry their own status.
+                if (ex instanceof ErrorResponse errorResponse
+                                && errorResponse.getStatusCode().is4xxClientError()) {
+                        HttpStatusCode status = errorResponse.getStatusCode();
+                        HttpStatus resolved = HttpStatus.resolve(status.value());
+
+                        return ResponseEntity
+                                        .status(status)
+                                        .body(Map.of("error", resolved != null
+                                                        ? resolved.getReasonPhrase()
+                                                        : "Request error"));
+                }
+
+                // Passing the exception as the last argument keeps the stack trace.
+                log.error("Unexpected error", ex);
+
+                // Generic body only: never ex.getMessage(), stack traces or SQL.
+                return ResponseEntity
+                                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                                .body(Map.of("error", "Internal Server Error"));
         }
 }

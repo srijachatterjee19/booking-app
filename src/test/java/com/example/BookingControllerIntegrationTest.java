@@ -129,11 +129,9 @@ class BookingControllerIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
-        System.out.println("===== GET /api/bookings: SQL START =====");
         mockMvc.perform(get("/api/bookings"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(3));
-        System.out.println("===== GET /api/bookings: SQL END =====");
     }
 
     @Test
@@ -149,7 +147,7 @@ class BookingControllerIntegrationTest {
         assertTrue(first.getId() < second.getId() && second.getId() < third.getId());
 
         mockMvc.perform(get("/api/bookings")
-                        .param("propertyId", property.getId().toString()))
+                .param("propertyId", property.getId().toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(3))
                 .andExpect(jsonPath("$.content[0].id").value(first.getId()))
@@ -168,8 +166,8 @@ class BookingControllerIntegrationTest {
         Booking latest = createBooking(user, property, LocalDate.of(2026, 12, 20), BookingStatus.PENDING);
 
         mockMvc.perform(get("/api/bookings")
-                        .param("propertyId", property.getId().toString())
-                        .param("sort", "checkInDate,desc"))
+                .param("propertyId", property.getId().toString())
+                .param("sort", "checkInDate,desc"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(3))
                 .andExpect(jsonPath("$.content[0].checkInDate").value("2026-12-20"))
@@ -194,9 +192,9 @@ class BookingControllerIntegrationTest {
         // then checkInDate asc within each status. This order differs from
         // both id order and check-in date order alone.
         mockMvc.perform(get("/api/bookings")
-                        .param("propertyId", property.getId().toString())
-                        .param("sort", "status,desc")
-                        .param("sort", "checkInDate,asc"))
+                .param("propertyId", property.getId().toString())
+                .param("sort", "status,desc")
+                .param("sort", "checkInDate,asc"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(4))
                 // Primary sort: status descending

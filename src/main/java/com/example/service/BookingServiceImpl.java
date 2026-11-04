@@ -1,5 +1,7 @@
 package com.example.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -27,6 +29,8 @@ import java.util.List;
 @Service
 @Transactional(readOnly = true)
 public class BookingServiceImpl implements BookingService {
+
+    private static final Logger log = LoggerFactory.getLogger(BookingServiceImpl.class);
 
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
@@ -60,6 +64,8 @@ public class BookingServiceImpl implements BookingService {
                 activeStatuses);
 
         if (overlapping) {
+            log.info("Booking rejected: property {} unavailable from {} to {}",
+                    property.getId(), request.getCheckInDate(), request.getCheckOutDate());
             throw new PropertyUnavailableException(
                     property.getId(), request.getCheckInDate(), request.getCheckOutDate());
         }
@@ -69,7 +75,12 @@ public class BookingServiceImpl implements BookingService {
         booking.setProperty(property);
         booking.setStayDates(request.getCheckInDate(), request.getCheckOutDate());
         booking.setStatus(BookingStatus.PENDING);
-        return toResponse(bookingRepository.save(booking));
+        Booking saved = bookingRepository.save(booking);
+
+        log.info("Booking {} created for property {} by user {}",
+                saved.getId(), property.getId(), user.getId());
+
+        return toResponse(saved);
     }
 
     @Override
@@ -95,8 +106,11 @@ public class BookingServiceImpl implements BookingService {
         }
 
         booking.setStatus(BookingStatus.CANCELLED);
+        Booking saved = bookingRepository.save(booking);
 
-        return toResponse(bookingRepository.save(booking));
+        log.info("Booking {} cancelled", saved.getId());
+
+        return toResponse(saved);
     }
 
     private Booking findBooking(Long id) {
@@ -142,7 +156,10 @@ public class BookingServiceImpl implements BookingService {
         }
 
         booking.setStatus(BookingStatus.CONFIRMED);
+        Booking saved = bookingRepository.save(booking);
 
-        return toResponse(bookingRepository.save(booking));
+        log.info("Booking {} confirmed", saved.getId());
+
+        return toResponse(saved);
     }
 }
