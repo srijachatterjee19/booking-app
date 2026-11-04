@@ -5,6 +5,7 @@ import com.example.web.InvalidSortFieldException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -98,6 +99,22 @@ public class GlobalExceptionHandler {
                                 .badRequest()
                                 .body(Map.of("error", "Invalid sort field '"
                                                 + ex.getPropertyName() + "'"));
+        }
+
+        // Optimistic locking conflict (@Version): another request changed the
+        // same booking between this request's read and its write. Expected
+        // under concurrency, so 409 rather than 500, and a WARN without a stack
+        // trace. The exception message is not returned: it names internal classes.
+        @ExceptionHandler(OptimisticLockingFailureException.class)
+        public ResponseEntity<Map<String, String>> handleOptimisticLockingFailure(
+                        OptimisticLockingFailureException ex) {
+
+                log.warn("Concurrent modification rejected: {}", ex.getMessage());
+
+                return ResponseEntity
+                                .status(HttpStatus.CONFLICT)
+                                .body(Map.of("error", "The booking was modified by another request. "
+                                                + "Reload it and try again."));
         }
 
         // Catch-all for anything the handlers above don't cover.

@@ -107,6 +107,9 @@ public class BookingServiceImpl implements BookingService {
 
         booking.setStatus(BookingStatus.CANCELLED);
         Booking saved = bookingRepository.save(booking);
+        // Run the version-checked UPDATE now rather than at commit, so a
+        // concurrent change fails here, before the success is logged.
+        bookingRepository.flush();
 
         log.info("Booking {} cancelled", saved.getId());
 
@@ -157,6 +160,9 @@ public class BookingServiceImpl implements BookingService {
 
         booking.setStatus(BookingStatus.CONFIRMED);
         Booking saved = bookingRepository.save(booking);
+        // Run the version-checked UPDATE now rather than at commit, so a
+        // concurrent change fails here, before the success is logged.
+        bookingRepository.flush();
 
         log.info("Booking {} confirmed", saved.getId());
 

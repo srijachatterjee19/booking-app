@@ -662,3 +662,190 @@ Test design:
 - **Values and IDs:** each test asserts the sorted values (`id`, `checkInDate`, `status`) and the exact booking ID in each position.
 - **Status ordering:** status is stored as a string (`EnumType.STRING`), so descending order puts `PENDING` before `CONFIRMED`.
 - **Helpers:** `createUser()`, `createProperty()` and `createBooking(...)` keep each test's setup short.
+
+## Step 10. Optimistic locking for booking status changes
+
+### The race condition
+
+`confirmBooking()` and `cancelBooking()` both:
+
+1. Load a booking.
+2. Check its current status.
+3. Change its status.
+4. Save it.
+
+Nothing locked the row, and the status check ran in Java, not in the database. Two concurrent requests could therefore both pass their checks:
+
+| Time | Transaction A (confirm)                                 | Transaction B (cancel)                                  |
+| ---- | ------------------------------------------------------- | ------------------------------------------------------- |
+| 1    | Reads `PENDING`                                         |                                                         |
+| 2    |                                                         | Reads `PENDING`                                         |
+| 3    | Check passes (`status == PENDING`)                      |                                                         |
+| 4    |                                                         | Check passes (`status != CANCELLED`)                    |
+| 5    | `UPDATE ... SET status='CONFIRMED' WHERE id=1`, commits |                                                         |
+| 6    |                                                         | `UPDATE ... SET status='CANCELLED' WHERE id=1`, commits |
+
+- **Both clients received `200 OK`:** A was told the booking was `CONFIRMED`, B that it was `CANCELLED`.
+- **The last write won:** the database ended up `CANCELLED`, so A's success response was wrong.
+- **The status rule was bypassed:** the booking moved from confirmed to cancelled without either check seeing the other's change.
+
+The pessimistic lock in `createBooking()` does not help here: it locks the _property_ row while checking for overlapping _new_ bookings. Status changes update an existing booking row and never take that lock.
+
+### Options considered
+
+|                                | Optimistic locking (`@Version`)                                               | Pessimistic locking (`SELECT ... FOR UPDATE`)                            |
+| ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| How it works                   | `UPDATE ... WHERE id=? AND version=?`; a stale write updates 0 rows and fails | The second transaction waits for the row lock, then reads the new status |
+| Cost when there is no conflict | None                                                                          | A row lock on every confirm and cancel                                   |
+| Losing request                 | Fails with `OptimisticLockingFailureException`                                | Waits, then fails the existing status check                              |
+| Protects                       | Every update to a booking, including future code paths                        | Only methods that use the locking query                                  |
+| Schema change                  | `version` column                                                              | None                                                                     |
+| Error message                  | Generic ("modified by another request")                                       | Specific ("Only pending bookings can be confirmed")                      |
+
+**Chosen: optimistic locking.** Two requests changing the _same_ booking at the _same_ moment is rare, so a lock on every status change would be paid for constantly to guard against an occasional event. `@Version` costs nothing when there is no conflict, and protects every write to a booking automatically.
+
+### Implementation
+
+**Entity** (`Booking.java`):
+
+```java
+@Version
+@Column(nullable = false)
+@Setter(AccessLevel.NONE)
+private Long version;
+```
+
+Hibernate manages the value; there is no public setter.
+
+**Migration** (`V6__add_booking_version.sql`):
+
+```sql
+ALTER TABLE booking
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
+```
+
+Existing bookings start at version 0.
+
+**Service** (`confirmBooking()` and `cancelBooking()`):
+
+```java
+booking.setStatus(BookingStatus.CONFIRMED);
+Booking saved = bookingRepository.save(booking);
+bookingRepository.flush();
+
+log.info("Booking {} confirmed", saved.getId());
+```
+
+Hibernate normally runs the `UPDATE` when the transaction commits, after the method returns. Without `flush()`, the success would be logged first and the conflict detected afterwards, so a rejected change would still appear in the logs as a success. Flushing runs the version-checked `UPDATE` before the log line.
+
+**Exception handler** (`GlobalExceptionHandler`):
+
+```java
+@ExceptionHandler(OptimisticLockingFailureException.class)
+public ResponseEntity<Map<String, String>> handleOptimisticLockingFailure(
+                OptimisticLockingFailureException ex) {
+
+        log.warn("Concurrent modification rejected: {}", ex.getMessage());
+
+        return ResponseEntity
+                        .status(HttpStatus.CONFLICT)
+                        .body(Map.of("error", "The booking was modified by another request. "
+                                        + "Reload it and try again."));
+}
+```
+
+- **409, not 500:** without this handler, the catch-all would have returned `500 Internal Server Error` for a normal concurrency conflict.
+- **WARN without a stack trace:** a conflict is expected behaviour under concurrency, not a bug.
+- **Generic message:** the exception message names internal entity classes, so it is logged but not returned.
+
+### Generated SQL
+
+Every update to a booking now includes the version check:
+
+```sql
+update booking
+set check_in_date=?, check_out_date=?, number_of_nights=?, property_id=?,
+    status=?, user_id=?, version=?
+where id=? and version=?
+```
+
+The same race with optimistic locking:
+
+| Time | Transaction A (confirm)                                          | Transaction B (cancel)                                                   |
+| ---- | ---------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 1    | Reads `PENDING`, version 0                                       |                                                                          |
+| 2    |                                                                  | Reads `PENDING`, version 0                                               |
+| 3    |                                                                  | `... WHERE id=1 AND version=0` updates 1 row, version becomes 1, commits |
+| 4    | `... WHERE id=1 AND version=0` updates **0 rows**                |                                                                          |
+| 5    | `OptimisticLockingFailureException`, rolled back, `409 Conflict` |                                                                          |
+
+Whichever transaction writes second is working from a stale version, matches no rows, and is rejected.
+
+### Migration verified
+
+`V6__add_booking_version.sql` adds the column as `NOT NULL DEFAULT 0`, so PostgreSQL fills every existing row with `0` while adding it. This is what allows a non-null column to be added to a table that already contains data.
+
+Flyway applied it to both databases:
+
+```
+Current version of schema "public": 5
+Migrating schema "public" to version "6 - add booking version"
+Successfully applied 1 migration to schema "public", now at version v6
+```
+
+| Check         | `booking_db`                   | `booking_test_db`                      |
+| ------------- | ------------------------------ | -------------------------------------- |
+| Column        | `version`, `bigint`            | `version`, `bigint`                    |
+| Nullable      | `NO`                           | `NO`                                   |
+| Default       | `0`                            | `0`                                    |
+| Flyway V6     | Applied successfully           | Applied successfully                   |
+| Existing rows | 4 bookings, all at version `0` | None (tests clean up after themselves) |
+
+### Which Spring exception represents the failure
+
+Hibernate detects the conflict when the version-checked `UPDATE` matches 0 rows and throws its own `StaleObjectStateException` (or JPA's `jakarta.persistence.OptimisticLockException`). Spring Data repositories translate it into `ObjectOptimisticLockingFailureException` (`org.springframework.orm`).
+
+The handler catches its parent, `org.springframework.dao.OptimisticLockingFailureException`, so it also covers any other Spring data-access technology that reports the same kind of conflict.
+
+**API response:** `409 Conflict`. The request was valid but conflicts with the booking's current state; the client can resolve it by reloading and retrying. A `500` would wrongly signal a server fault.
+
+### Integration tests
+
+`BookingOptimisticLockingIntegrationTest` is not `@Transactional`, so the competing transactions each commit for real.
+
+| Test                                             | What it verifies                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `shouldAllowOnlyOneOfTwoConcurrentStatusChanges` | Two transactions, running the real `confirmBooking()` and `cancelBooking()`, both load the booking (`PENDING`, version 0) before either writes. Exactly one succeeds, the other fails with `OptimisticLockingFailureException`, and the booking ends with the winner's status at version 1 |
+| `shouldRejectStatusChangeBasedOnStaleRead`       | The real `confirmBooking()` loads `PENDING` and is paused; the real `cancelBooking()` runs and commits; the confirmation then fails with `OptimisticLockingFailureException`. The booking stays `CANCELLED` at version 1                                                                   |
+| `shouldIncrementVersionOnEachStatusChange`       | Confirm takes the version from 0 to 1, then cancel from 1 to 2                                                                                                                                                                                                                             |
+
+#### Testing the real service methods
+
+The concurrency tests call the actual `confirmBooking()` and `cancelBooking()`, so the service's own status checks, `save()` and `flush()` all run unmodified. Hand-written copies of the status changes would only prove that Hibernate's version check works, not that the service methods behave correctly under concurrency.
+
+To guarantee both transactions read the same initial version, a **test-only read gate** pauses each transaction immediately after the service has loaded the booking, before its status check and write:
+
+- `BookingRepository` is replaced with `@MockitoSpyBean`. The service is injected with this wrapper, so production code is unchanged.
+- `findById()` is stubbed to run the real query, then wait at a latch, but only on threads the test has marked. The test thread, and Transaction B in the stale-read test, pass straight through.
+- The test releases the gate once both transactions have loaded the booking (or, in the stale-read test, once the cancellation has committed).
+
+Which transaction wins varies from run to run, so the test compares the final status with whichever transaction succeeded rather than hardcoding `CONFIRMED` or `CANCELLED`. The outcome is deterministic either way: the first `UPDATE` succeeds and holds the row lock; the second waits for it, then finds version 1, matches 0 rows and fails.
+
+> **Spring Data repositories and `@MockitoSpyBean`:** a Spring Data repository is a JDK dynamic proxy, so `@MockitoSpyBean` wraps it in an interface mock whose default answer forwards calls to the real repository, rather than a true spy (`isSpy()` is `false`). `invocation.callRealMethod()` therefore fails: there is no real method on an interface. The read gate calls the mock's default answer instead, `mockingDetails(bookingRepository).getMockCreationSettings().getDefaultAnswer()`, which runs the real query.
+
+#### Cleanup and thread lifecycle
+
+- **Cleanup survives partial setup.** `@AfterEach` deletes every booking for the test property (not just one tracked booking), then the property, then the user. Each step runs even if an earlier one fails, and only what was actually created is removed.
+- **Worker threads always terminate.** The executor is shut down gracefully, forced with `shutdownNow()` if that times out, and the test fails if threads are still running, since they could still hold database row locks.
+
+### Result
+
+**PASS:** `BookingOptimisticLockingIntegrationTest` was run five times in a row:
+
+- `booking_test_db` contained 0 bookings, 0 users and 0 properties before and after the five runs: no test records were left behind.
+- The full suite passes: 26 tests on a clean build (`./mvnw clean test`).
+
+### Limitations
+
+- **The 409 response is not tested end to end.** The tests check for `OptimisticLockingFailureException` at the service level; no test sends an HTTP request that ends in the optimistic-locking `409`, because the race cannot be forced through HTTP deterministically.
+- **The running Docker image predates this change.** Rebuild with `docker compose up --build` so the `app` container uses optimistic locking.
