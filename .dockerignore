@@ -1,0 +1,62 @@
+# Files kept out of the Docker build context. This keeps builds fast and is a
+# security measure: anything listed here is never sent to Docker, so it can't
+# end up in an image layer by accident.
+
+# Secrets: .env holds database credentials and must never reach the build context
+**/.env
+**/.env.*
+
+# Private keys, certificates and keystores, anywhere in the project. If a build
+# ever genuinely needs one (e.g. a keystore under src/main/resources), add a
+# specific ! exception for that file rather than removing these patterns.
+**/*.pem
+**/*.key
+**/*.crt
+**/*.cer
+**/*.der
+**/*.jks
+**/*.p12
+**/*.pfx
+**/*.keystore
+**/*.truststore
+
+# Version control
+.git/
+.gitignore
+.gitattributes
+
+# Build output (the image builds its own jar)
+target/
+**/target/
+build/
+
+# IDE and editor files
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+.apt_generated
+.sts4-cache
+*.swp
+*~
+
+# Logs
+*.log
+logs/
+
+# OS-generated files
+.DS_Store
+**/.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Docs and local tooling. Project-specific choice: this build only needs the
+# Maven wrapper, pom.xml and src/, so documentation is excluded. Other images
+# (e.g. one that serves or bundles docs) may need *.md kept in.
+*.md
+compose.yaml

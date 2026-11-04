@@ -65,17 +65,148 @@ The API is served at `http://localhost:8080/api/bookings`.
 curl http://localhost:8080/actuator/health
 ```
 
+## Docker
+
+The application can be packaged as a Docker image using the `Dockerfile` in the project root. `compose.yaml` runs both PostgreSQL and the application (see [Docker Compose](#docker-compose)).
+
+### Build and run
+
+```bash
+docker build -t booking-api:local .
+
+docker run --rm -p 8080:8080 \
+  -e DB_URL=jdbc:postgresql://host.docker.internal:5433/booking_db \
+  -e DB_USERNAME=booking_user \
+  -e DB_PASSWORD=<password> \
+  booking-api:local
+```
+
+`host.docker.internal` lets the container reach the PostgreSQL container published on the host's port `5433` (Docker Desktop on macOS and Windows).
+
+### Dockerfile: multi-stage build
+
+- **Dependency caching:** `pom.xml` and the wrapper are copied before `src`, and dependencies are downloaded in their own layer (`dependency:go-offline`). Code-only changes reuse the cached dependencies.
+- **Tests are not run in the image build:** the integration tests need PostgreSQL, which is not available during `docker build`. Run `./mvnw test` separately.
+- **Exact jar name:** the build copies `target/booking-api-0.0.1-SNAPSHOT.jar` by name rather than with a wildcard. Update it if the pom's `artifactId` or `version` changes.
+- **Pinned base images:** both images are pinned to a patch release and its digest (`tag@sha256:...`), so every build uses exactly the same images. Upgrades are deliberate: update both the tag and the digest.
+
+### .dockerignore: build context
+
+`.dockerignore` keeps unnecessary and sensitive files out of the build context, so they are never sent to Docker and cannot end up in an image layer.
+
+Only `Dockerfile`, `.dockerignore`, `pom.xml`, `mvnw`, `mvnw.cmd`, `.mvn/` and `src/` are sent to Docker. Excluding `*.md` is a project-specific choice: this build only needs the Maven wrapper, POM and source.
+
+## Production readiness
+
+The Docker image is designed for production use:
+
+- **The Maven build environment isn't in the final image.** The multi-stage build compiles with Maven and a full JDK, but the runtime stage starts from a JRE-only image and copies in only the executable jar. Maven, the JDK compiler, the source code and downloaded dependencies stay in the discarded build stage.
+- **The runtime user is non-root.** The runtime stage creates a dedicated system user, `spring`, and switches to it with `USER spring` before starting the app.
+- **The image contains no configured database credentials.** `.env` is excluded from the build context, and the Dockerfile sets no `DB_URL`, `DB_USERNAME` or `DB_PASSWORD`. They must be supplied when the container starts (`docker run -e ...`, or Compose).
+- **The image has no Spring profile hardcoded.** The Dockerfile does not set `SPRING_PROFILES_ACTIVE`, so the container uses the production configuration in `application.properties`: no `.env` file, no SQL logging, and Swagger UI and the OpenAPI spec disabled.
+
+To check these against a built image:
+
+```bash
+# Runtime user: expect "spring"
+docker image inspect booking-api:local --format '{{.Config.User}}'
+
+# No Maven or JDK compiler in the runtime image: expect "not found" for both
+docker run --rm --entrypoint sh booking-api:local -c 'command -v mvn || echo "mvn not found"; command -v javac || echo "javac not found"'
+
+# No credentials or profile baked into the image: expect no DB_* or SPRING_PROFILES_ACTIVE
+docker image inspect booking-api:local --format '{{range .Config.Env}}{{println .}}{{end}}'
+```
+
+Verified against the image built by Docker Compose (`booking-api-app`):
+
+| Check | Result |
+|---|---|
+| Runtime user | `spring` |
+| Maven / JDK compiler in the image | `mvn not found`, `javac not found` |
+| Environment variables in the image | Only Java and locale settings (`PATH`, `JAVA_HOME`, `JAVA_VERSION`, `LANG`, ...); no `DB_*`, no `SPRING_PROFILES_ACTIVE` |
+| Contents of `/app` | `app.jar` only |
+
+### Docker Compose
+
+`compose.yaml` runs two services:
+
+| Service | Container | Purpose |
+|---|---|---|
+| `postgres` | `booking-postgres` | PostgreSQL 16, with a health check and a named volume |
+| `app` | `booking-api` | The application, built from the `Dockerfile` |
+
+Start both:
+
+```bash
+docker compose up --build
+```
+
+#### How it is configured
+
+- **The app connects over the Compose network.** `DB_URL` is `jdbc:postgresql://postgres:5432/booking_db`: the `postgres` service name and the container's own port. `localhost:5433` is only for tools and for running the app outside Docker.
+- **The app waits for a healthy database,** not just a started container: `depends_on` uses `condition: service_healthy`, backed by a `pg_isready` health check every 5 seconds.
+- **No passwords in the file.** `DB_USERNAME` and `DB_PASSWORD` come from `.env` or the shell (`${DB_PASSWORD:?...}`). If either is missing, Compose refuses to start with `DB_USERNAME is not set` rather than starting with blank credentials.
+- **Data survives container recreation.** PostgreSQL stores its data in the named volume `booking-api_booking_data`. This is the same volume used before the app service was added, so existing data in `booking_db` and `booking_test_db` was kept.
+- **The app runs in production mode.** Compose sets no Spring profile, so the container uses the production configuration.
+
+#### Verified
+
+After `docker compose up --build`:
+
+| Check | Result |
+|---|---|
+| PostgreSQL health | `healthy` |
+| App container | `running`, 0 restarts |
+| `GET /actuator/health` | `200` `{"groups":["liveness","readiness"],"status":"UP"}` |
+| `GET /actuator/health/readiness` | `200` `{"status":"UP"}` |
+| `GET /api/bookings` | `200`, with the existing booking data |
+| `docker exec booking-api whoami` | `spring` |
+| `GET /v3/api-docs` | `404` (API docs disabled in production) |
+| ERROR lines in the app log | 0 |
+
+The app's startup log confirms the configuration:
+
+```
+No active profile set, falling back to 1 default profile: "default"
+Database: jdbc:postgresql://postgres:5432/booking_db
+Started BookingApiApplication in 12.122 seconds
+```
+
+#### Data persistence
+
+Tested that data survives the containers being removed and recreated:
+
+| Step | Result |
+|---|---|
+| 1. Create a booking (`POST /api/bookings`) | `201 Created`: user 1, property 1, 2028-06-10 to 2028-06-14, 4 nights, `PENDING` |
+| 2. Record its ID | `4` |
+| 3. `docker compose down` (without `-v`) | Both containers and the `booking-api_default` network removed; volume `booking-api_booking_data` kept |
+| 4. `docker compose up -d` | New containers created. Compose waited for `booking-postgres` to report `Healthy` before starting `booking-api` |
+| 5. `GET /api/bookings/4` | `200 OK`, response identical to the one from step 1 |
+
+- **Only the containers were replaced.** The `booking-api` container had a new start time, while the volume kept its original creation date, so the data came from the same volume.
+- **The named volume is what preserves the data.** `docker compose down` removes containers and the network but keeps named volumes.
+- **`docker compose down -v` deletes the data.** The `-v` flag also removes the named volume, and with it every database in it (`booking_db` and `booking_test_db`). Only use it to deliberately start from an empty database.
+- **The health-check wait works on a real start:** Compose showed `Waiting`, then `Healthy`, and only then started the app.
+
+#### Things to know
+
+- **Port 8080 must be free.** Stop any copy of the app running locally (`./mvnw spring-boot:run`) before `docker compose up`, or the `app` container cannot bind the port.
+- **Swagger UI is not available in the container,** because it runs the production configuration. Use `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` for API documentation.
+- **The app has no Docker health check yet.** Compose knows when PostgreSQL is healthy but only knows that the app container is running. The actuator endpoints could be used for this later.
+
 ## API documentation
 
 The API is self-documenting with OpenAPI, generated by [Springdoc](https://springdoc.org/) (`springdoc-openapi-starter-webmvc-ui` 3.2.0, the Springdoc line for Spring Boot 4).
 
 ### Where it is available
 
-| Environment | How it is run | Swagger UI and OpenAPI spec |
-|---|---|---|
-| Development (`dev` profile) | `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` | **Available** |
-| Production (no profile) | `java -jar target/booking-api-0.0.1-SNAPSHOT.jar` | Not available (`404`) |
-| Tests (`test` profile) | `./mvnw test` | Not available |
+| Environment                 | How it is run                                           | Swagger UI and OpenAPI spec |
+| --------------------------- | ------------------------------------------------------- | --------------------------- |
+| Development (`dev` profile) | `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev` | **Available**               |
+| Production (no profile)     | `java -jar target/booking-api-0.0.1-SNAPSHOT.jar`       | Not available (`404`)       |
+| Tests (`test` profile)      | `./mvnw test`                                           | Not available               |
 
 The documentation can only be accessed in development.
 
@@ -83,12 +214,12 @@ The documentation can only be accessed in development.
 
 Start the app with the `dev` profile, then open in a browser:
 
-| What | URL |
-|---|---|
-| Swagger UI | http://localhost:8080/swagger-ui.html |
-| OpenAPI spec (JSON) | http://localhost:8080/v3/api-docs |
-| Health | http://localhost:8080/actuator/health |
-| Bookings | http://localhost:8080/api/bookings |
+| What                | URL                                   |
+| ------------------- | ------------------------------------- |
+| Swagger UI          | http://localhost:8080/swagger-ui.html |
+| OpenAPI spec (JSON) | http://localhost:8080/v3/api-docs     |
+| Health              | http://localhost:8080/actuator/health |
+| Bookings            | http://localhost:8080/api/bookings    |
 
 `/swagger-ui.html` redirects to `/swagger-ui/index.html`. In Swagger UI, open an endpoint, click **Try it out**, then **Execute** to send a real request.
 
@@ -96,21 +227,21 @@ Start the app with the `dev` profile, then open in a browser:
 
 The documentation is useful during development, but the full endpoint map should not be exposed publicly. It is therefore disabled by default and enabled only in the `dev` profile:
 
-| File | `springdoc.api-docs.enabled` | `springdoc.swagger-ui.enabled` |
-|---|---|---|
-| `application.properties` (production) | `false` | `false` |
-| `application-dev.properties` | `true` | `true` |
-| `application-test.properties` | inherits `false` | inherits `false` |
+| File                                  | `springdoc.api-docs.enabled` | `springdoc.swagger-ui.enabled` |
+| ------------------------------------- | ---------------------------- | ------------------------------ |
+| `application.properties` (production) | `false`                      | `false`                        |
+| `application-dev.properties`          | `true`                       | `true`                         |
+| `application-test.properties`         | inherits `false`             | inherits `false`               |
 
 Verified by running the app both ways:
 
-| URL | Dev (`./mvnw spring-boot:run`) | Production (`java -jar`, no profile) |
-|---|---|---|
-| `/v3/api-docs` | `200`, OpenAPI 3.1.0 | `404` |
-| `/swagger-ui.html` | `302` → `/swagger-ui/index.html` | `404` |
-| `/swagger-ui/index.html` | `200` | `404` |
-| `/actuator/health` | `200` | `200` |
-| `/api/bookings` | `200` | `200` |
+| URL                      | Dev (`./mvnw spring-boot:run`)   | Production (`java -jar`, no profile) |
+| ------------------------ | -------------------------------- | ------------------------------------ |
+| `/v3/api-docs`           | `200`, OpenAPI 3.1.0             | `404`                                |
+| `/swagger-ui.html`       | `302` → `/swagger-ui/index.html` | `404`                                |
+| `/swagger-ui/index.html` | `200`                            | `404`                                |
+| `/actuator/health`       | `200`                            | `200`                                |
+| `/api/bookings`          | `200`                            | `200`                                |
 
 If the Swagger URLs return `404` locally, check that the app is running with the `dev` profile: the startup log should show `The following 1 profile is active: "dev"`.
 
@@ -134,7 +265,15 @@ curl -i -X POST http://localhost:8080/api/bookings \
 Response: `201 Created`
 
 ```json
-{"id":1,"customerName":"Alice","propertyName":"London Apartment","checkInDate":"2026-12-10","checkOutDate":"2026-12-13","numberOfNights":3,"status":"PENDING"}
+{
+  "id": 1,
+  "customerName": "Alice",
+  "propertyName": "London Apartment",
+  "checkInDate": "2026-12-10",
+  "checkOutDate": "2026-12-13",
+  "numberOfNights": 3,
+  "status": "PENDING"
+}
 ```
 
 - The server assigns the `id`, and every new booking starts with status `PENDING`.
@@ -158,7 +297,7 @@ curl -i -X POST http://localhost:8080/api/bookings \
 Response: `400 Bad Request`
 
 ```json
-{"error":"checkOutAfterCheckIn: Check-out date must be after check-in date"}
+{ "error": "checkOutAfterCheckIn: Check-out date must be after check-in date" }
 ```
 
 ### Invalid booking: missing dates
@@ -174,7 +313,9 @@ curl -i -X POST http://localhost:8080/api/bookings \
 Response: `400 Bad Request`
 
 ```json
-{"error":"checkInDate: Check-in date is required, checkOutDate: Check-out date is required"}
+{
+  "error": "checkInDate: Check-in date is required, checkOutDate: Check-out date is required"
+}
 ```
 
 ### Property unavailable: overlapping dates
@@ -195,7 +336,7 @@ curl -i -X POST http://localhost:8080/api/bookings \
 Response: `409 Conflict`
 
 ```json
-{"error":"Property 1 is not available from 2026-12-12 to 2026-12-15"}
+{ "error": "Property 1 is not available from 2026-12-12 to 2026-12-15" }
 ```
 
 ### Get a booking
@@ -215,7 +356,7 @@ curl -i http://localhost:8080/api/bookings/999
 Response: `404 Not Found`
 
 ```json
-{"error":"Booking not found with id: 999"}
+{ "error": "Booking not found with id: 999" }
 ```
 
 ### Confirm a booking
@@ -231,7 +372,7 @@ Response: `200 OK`, with `"status":"CONFIRMED"`.
 Confirming a booking that is not pending returns `409 Conflict`:
 
 ```json
-{"error":"Only pending bookings can be confirmed"}
+{ "error": "Only pending bookings can be confirmed" }
 ```
 
 ### Cancel a booking
@@ -245,7 +386,7 @@ Response: `200 OK`, with `"status":"CANCELLED"`. A cancelled booking no longer b
 Cancelling a booking that is already cancelled returns `409 Conflict`:
 
 ```json
-{"error":"Booking is already cancelled"}
+{ "error": "Booking is already cancelled" }
 ```
 
 ### List and filter bookings
@@ -256,21 +397,23 @@ GET /api/bookings
 
 Returns a paginated list of bookings. Supports optional filters, pagination, and sorting.
 
-| Parameter    | Type    | Description                                                  |
-|--------------|---------|--------------------------------------------------------------|
-| `status`     | String  | Filter by booking status                                     |
-| `userId`     | Long    | Filter by user ID                                            |
-| `propertyId` | Long    | Filter by property ID                                        |
-| `page`       | Integer | Zero-based page number (default `0`)                         |
-| `size`       | Integer | Number of results per page (default `10`, maximum `50`)      |
-| `sort`       | String  | Field and direction, e.g. `id,desc` (default `id,asc`)       |
+| Parameter    | Type    | Description                                             |
+| ------------ | ------- | ------------------------------------------------------- |
+| `status`     | String  | Filter by booking status                                |
+| `userId`     | Long    | Filter by user ID                                       |
+| `propertyId` | Long    | Filter by property ID                                   |
+| `page`       | Integer | Zero-based page number (default `0`)                    |
+| `size`       | Integer | Number of results per page (default `10`, maximum `50`) |
+| `sort`       | String  | Field and direction, e.g. `id,desc` (default `id,asc`)  |
 
 Supported booking statuses: `PENDING`, `CONFIRMED`, `CANCELLED`.
 
 Allowed sort fields: `id`, `checkInDate`, `checkOutDate`, `numberOfNights`, `status`. Any other field, including nested fields such as `user.email`, returns `400 Bad Request`:
 
 ```json
-{"error":"Invalid sort field 'user.email'. Allowed fields: checkInDate, checkOutDate, id, numberOfNights, status"}
+{
+  "error": "Invalid sort field 'user.email'. Allowed fields: checkInDate, checkOutDate, id, numberOfNights, status"
+}
 ```
 
 Get all bookings:
@@ -347,12 +490,12 @@ The response also includes `pageable` and `sort` metadata objects.
 
 All errors return a JSON body with a single `error` field.
 
-| Status | When |
-|---|---|
-| `400 Bad Request` | Validation failure, invalid sort field, malformed JSON, invalid parameter value (e.g. `?status=FOO`) |
-| `404 Not Found` | Booking, user or property does not exist, or unknown URL |
-| `405 Method Not Allowed` | Unsupported HTTP method |
-| `409 Conflict` | Overlapping dates, or an invalid status change |
+| Status                      | When                                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `400 Bad Request`           | Validation failure, invalid sort field, malformed JSON, invalid parameter value (e.g. `?status=FOO`)                 |
+| `404 Not Found`             | Booking, user or property does not exist, or unknown URL                                                             |
+| `405 Method Not Allowed`    | Unsupported HTTP method                                                                                              |
+| `409 Conflict`              | Overlapping dates, or an invalid status change                                                                       |
 | `500 Internal Server Error` | Unexpected server error. The body is always `{"error":"Internal Server Error"}`; details are logged, never returned. |
 
 ### Health check
@@ -364,7 +507,7 @@ curl -i http://localhost:8080/actuator/health
 Response: `200 OK`
 
 ```json
-{"groups":["liveness","readiness"],"status":"UP"}
+{ "groups": ["liveness", "readiness"], "status": "UP" }
 ```
 
 Only the overall status is shown; database and other component details are not exposed.
@@ -378,9 +521,15 @@ curl http://localhost:8080/actuator
 ```json
 {
   "_links": {
-    "self": {"href": "http://localhost:8080/actuator", "templated": false},
-    "health": {"href": "http://localhost:8080/actuator/health", "templated": false},
-    "health-path": {"href": "http://localhost:8080/actuator/health/{*path}", "templated": true}
+    "self": { "href": "http://localhost:8080/actuator", "templated": false },
+    "health": {
+      "href": "http://localhost:8080/actuator/health",
+      "templated": false
+    },
+    "health-path": {
+      "href": "http://localhost:8080/actuator/health/{*path}",
+      "templated": true
+    }
   }
 }
 ```
@@ -389,12 +538,12 @@ curl http://localhost:8080/actuator
 
 The health check includes a database check. Tested by stopping PostgreSQL (`docker stop booking-postgres`) while the app was running:
 
-| Request | Database up | Database down |
-|---|---|---|
-| `GET /actuator/health` | `200` `{"groups":["liveness","readiness"],"status":"UP"}` | `503` `{"groups":["liveness","readiness"],"status":"DOWN"}` |
-| `GET /actuator/health/liveness` | `200` `{"status":"UP"}` | `200` `{"status":"UP"}` |
-| `GET /actuator/health/readiness` | `200` `{"status":"UP"}` | `503` `{"status":"DOWN"}` |
-| `GET /api/bookings` | `200` | `500` `{"error":"Internal Server Error"}` |
+| Request                          | Database up                                               | Database down                                               |
+| -------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------- |
+| `GET /actuator/health`           | `200` `{"groups":["liveness","readiness"],"status":"UP"}` | `503` `{"groups":["liveness","readiness"],"status":"DOWN"}` |
+| `GET /actuator/health/liveness`  | `200` `{"status":"UP"}`                                   | `200` `{"status":"UP"}`                                     |
+| `GET /actuator/health/readiness` | `200` `{"status":"UP"}`                                   | `503` `{"status":"DOWN"}`                                   |
+| `GET /api/bookings`              | `200`                                                     | `500` `{"error":"Internal Server Error"}`                   |
 
 - **Overall health goes `DOWN` with `503`.** The response does not say why; the reason is logged instead (`DataSourceHealthIndicator : DataSource health check failed`).
 - **Requests wait up to the connection timeout before failing.** Each request waits that long for a database connection: 30 seconds with HikariCP's default, which production uses, or 5 seconds in the `dev` profile (see [Connection timeout](#connection-timeout)).
@@ -417,11 +566,11 @@ By default Spring Boot includes the database in neither group. Before this confi
 
 Tested by stopping and restarting PostgreSQL while the app was running:
 
-| Scenario | `/actuator/health` | `/actuator/health/liveness` | `/actuator/health/readiness` |
-|---|---|---|---|
-| App and DB running | `UP` (200) | `UP` (200) | `UP` (200) |
-| DB stopped | `DOWN` (503) | `UP` (200) | `DOWN` (503) |
-| DB restarted | `UP` (200) | `UP` (200) | `UP` (200) |
+| Scenario           | `/actuator/health` | `/actuator/health/liveness` | `/actuator/health/readiness` |
+| ------------------ | ------------------ | --------------------------- | ---------------------------- |
+| App and DB running | `UP` (200)         | `UP` (200)                  | `UP` (200)                   |
+| DB stopped         | `DOWN` (503)       | `UP` (200)                  | `DOWN` (503)                 |
+| DB restarted       | `UP` (200)         | `UP` (200)                  | `UP` (200)                   |
 
 - **No details are exposed:** with the database stopped, readiness returned only `{"status":"DOWN"}`.
 - **Liveness answers immediately,** because it does not touch the database. Health and readiness wait for the connection pool's timeout before reporting `DOWN`. A readiness probe's own timeout must be longer than the pool timeout.
@@ -441,12 +590,12 @@ It is set only in the `dev` profile. The common `application.properties`, used i
 
 Tested by repeating the outage test with the `dev` profile:
 
-| Test | Expected | Measured |
-|---|---|---|
-| PostgreSQL running | Readiness `UP` | `UP` (200) in 0.17 s |
-| PostgreSQL stopped | Readiness `DOWN` within about 5 s | `DOWN` (503) in 0.02 s on the first request, then 5.01 s |
-| PostgreSQL stopped | Liveness stays `UP` and responds immediately | `UP` (200) in under 0.01 s |
-| PostgreSQL restarted | Readiness returns to `UP` | `UP` 4.3 s after `docker start`, with no app restart |
+| Test                 | Expected                                     | Measured                                                 |
+| -------------------- | -------------------------------------------- | -------------------------------------------------------- |
+| PostgreSQL running   | Readiness `UP`                               | `UP` (200) in 0.17 s                                     |
+| PostgreSQL stopped   | Readiness `DOWN` within about 5 s            | `DOWN` (503) in 0.02 s on the first request, then 5.01 s |
+| PostgreSQL stopped   | Liveness stays `UP` and responds immediately | `UP` (200) in under 0.01 s                               |
+| PostgreSQL restarted | Readiness returns to `UP`                    | `UP` 4.3 s after `docker start`, with no app restart     |
 
 The log confirms the new limit:
 
