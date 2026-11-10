@@ -14,6 +14,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.List;
 
 public interface BookingRepository
     extends JpaRepository<Booking, Long>, JpaSpecificationExecutor<Booking> {
@@ -55,5 +56,21 @@ public interface BookingRepository
       @Param("propertyId") Long propertyId,
       @Param("checkInDate") LocalDate checkInDate,
       @Param("checkOutDate") LocalDate checkOutDate,
+      @Param("activeStatuses") Collection<BookingStatus> activeStatuses);
+
+  @Query("""
+      SELECT
+          b.checkInDate AS checkInDate,
+          b.checkOutDate AS checkOutDate
+      FROM Booking b
+      WHERE b.property.id = :propertyId
+        AND b.status IN :activeStatuses
+        AND b.checkInDate < :monthEnd
+        AND b.checkOutDate > :monthStart
+      """)
+  List<BookingDateRange> findBookingDateRangesForAvailability(
+      @Param("propertyId") Long propertyId,
+      @Param("monthStart") LocalDate monthStart,
+      @Param("monthEnd") LocalDate monthEnd,
       @Param("activeStatuses") Collection<BookingStatus> activeStatuses);
 }
