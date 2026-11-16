@@ -4,12 +4,13 @@ docker compose ps
 docker exec -it booking-redis redis-cli
 127.0.0.1:6379> PING
 PONG
-127.0.0.1:6379> 
+127.0.0.1:6379>
 
-*Verify persistence configuration*
+_Verify persistence configuration_
 docker exec booking-redis redis-cli CONFIG GET appendonly
-1) "appendonly"
-2) "yes"
+
+1. "appendonly"
+2. "yes"
 
 ## Availability repository
 
@@ -29,3 +30,17 @@ docker exec booking-redis redis-cli CONFIG GET appendonly
   - Returned: booking entirely inside the month, starting before and ending inside, starting inside and ending after.
   - Excluded: cancelled booking, booking outside the month, booking on another property.
   - Boundaries excluded: check-out on December 1, check-in on January 1.
+
+## Availability cache service
+
+| Method                    | Responsibility                                        |
+| ------------------------- | ----------------------------------------------------- |
+| `getUnavailableDates()`   | Returns `Optional.empty()` on a cache miss            |
+| `cacheUnavailableDates()` | Serializes and stores the monthly calendar with a TTL |
+| `evictMonth()`            | Deletes a cached property-month calendar              |
+
+One important distinction:
+
+- Optional.empty() means the calendar hasn't been cached.
+- Optional.of(Set.of()) means the calendar was cached and has no unavailable dates.
+  That distinction is essential for cache-aside logic.

@@ -1,0 +1,98 @@
+package com.example.booking_api.availability.cache;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+class AvailabilityCacheServiceTest {
+
+    private StringRedisTemplate redisTemplate;
+    private ValueOperations<String, String> valueOperations;
+    private AvailabilityCacheService cacheService;
+
+    private final Long propertyId = 101L;
+    private final YearMonth month = YearMonth.of(2026, 12);
+    private final String key = "availability:property:101:2026-12";
+    private final Duration ttl = Duration.ofHours(6);
+
+    @BeforeEach
+    void setUp() {
+        redisTemplate = mock(StringRedisTemplate.class);
+        valueOperations = mock(ValueOperations.class);
+
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+        cacheService = new AvailabilityCacheService(
+                redisTemplate,
+                new ObjectMapper(),
+                ttl
+        );
+    }
+
+    @Test
+    void shouldReturnEmptyWhenCacheMisses() {
+        when(valueOperations.get(key)).thenReturn(null);
+
+        Optional<Set<LocalDate>> result =
+                cacheService.getUnavailableDates(propertyId, month);
+
+        assertThat(result).isEmpty();
+        verify(valueOperations).get(key);
+    }
+
+    @Test
+    void shouldReturnUnavailableDatesWhenCacheHits() {
+        when(valueOperations.get(key))
+                .thenReturn("[\"2026-12-10\",\"2026-12-11\"]");
+
+        Optional<Set<LocalDate>> result =
+                cacheService.getUnavailableDates(propertyId, month);
+
+        assertThat(result).isPresent();
+        assertThat(result.get()).containsExactlyInAnyOrder(
+                LocalDate.of(2026, 12, 10),
+                LocalDate.of(2026, 12, 11)
+        );
+    }
+
+    @Test
+    void shouldCacheUnavailableDatesWithTtl() {
+        Set<LocalDate> dates = Set.of(
+                LocalDate.of(2026, 12, 10),
+                LocalDate.of(2026, 12, 11)
+        );
+
+        cacheService.cacheUnavailableDates(propertyId, month, dates);
+
+        verify(valueOperations).set(
+                eq(key),
+                eq("[\"2026-12-10\",\"2026-12-11\"]"),
+                eq(ttl)
+        );
+    }
+
+    @Test
+    void shouldCacheAnEmptyAvailabilityCalendar() {
+        cacheService.cacheUnavailableDates(propertyId, month, Set.of());
+
+        verify(valueOperations).set(key, "[]", ttl);
+    }
+
+    @Test
+    void shouldEvictMonthlyAvailabilityCache() {
+        cacheService.evictMonth(propertyId, month);
+
+        verify(redisTemplate).delete(key);
+    }
+}
