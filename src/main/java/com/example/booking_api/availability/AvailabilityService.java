@@ -1,0 +1,82 @@
+
+package com.example.booking_api.availability;
+
+import com.example.booking_api.availability.cache.AvailabilityCacheService;
+import com.example.enums.BookingStatus;
+import com.example.repository.BookingDateRange;
+import com.example.repository.BookingRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+
+@Service
+public class AvailabilityService {
+
+    private static final List<BookingStatus> ACTIVE_STATUSES = List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED);
+
+    private final BookingRepository bookingRepository;
+    private final AvailabilityCacheService cacheService;
+
+    public AvailabilityService(
+            BookingRepository bookingRepository,
+            AvailabilityCacheService cacheService) {
+        this.bookingRepository = bookingRepository;
+        this.cacheService = cacheService;
+    }
+
+    @Transactional(readOnly = true)
+    public Set<LocalDate> getUnavailableDates(
+            Long propertyId,
+            YearMonth month) {
+
+        // 1. Check Redis first
+        var cachedDates = cacheService.getUnavailableDates(propertyId, month);
+
+        if (cachedDates.isPresent()) {
+            return cachedDates.get();
+        }
+
+        // 2. Cache miss: query PostgreSQL
+        LocalDate monthStart = month.atDay(1);
+        LocalDate monthEnd = month.plusMonths(1).atDay(1);
+
+        Collection<BookingDateRange> bookingRanges = bookingRepository.findBookingDateRangesForAvailability(
+                propertyId,
+                monthStart,
+                monthEnd,
+                ACTIVE_STATUSES);
+
+        // 3. Expand booking ranges into unavailable dates
+        Set<LocalDate> unavailableDates = new TreeSet<>();
+
+        for (BookingDateRange booking : bookingRanges) {
+
+            LocalDate start = booking.getCheckInDate().isBefore(monthStart)
+                    ? monthStart
+                    : booking.getCheckInDate();
+
+            LocalDate end = booking.getCheckOutDate().isAfter(monthEnd)
+                    ? monthEnd
+                    : booking.getCheckOutDate();
+
+            for (LocalDate date = start; date.isBefore(end); date = date.plusDays(1)) {
+
+                unavailableDates.add(date);
+            }
+        }
+
+        // 4. Populate Redis
+        cacheService.cacheUnavailableDates(
+                propertyId,
+                month,
+                unavailableDates);
+
+        return unavailableDates;
+    }
+}
