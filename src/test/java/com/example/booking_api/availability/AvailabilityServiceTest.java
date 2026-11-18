@@ -18,151 +18,137 @@ import static org.mockito.Mockito.*;
 
 class AvailabilityServiceTest {
 
-    private BookingRepository bookingRepository;
-    private AvailabilityCacheService cacheService;
-    private AvailabilityService availabilityService;
+        private BookingRepository bookingRepository;
+        private AvailabilityCacheService cacheService;
+        private AvailabilityService availabilityService;
 
-    private final Long propertyId = 101L;
-    private final YearMonth month = YearMonth.of(2026, 12);
+        private final Long propertyId = 101L;
+        private final YearMonth month = YearMonth.of(2026, 12);
 
-    @BeforeEach
-    void setUp() {
-        bookingRepository = mock(BookingRepository.class);
-        cacheService = mock(AvailabilityCacheService.class);
+        @BeforeEach
+        void setUp() {
+                bookingRepository = mock(BookingRepository.class);
+                cacheService = mock(AvailabilityCacheService.class);
 
-        availabilityService = new AvailabilityService(
-                bookingRepository,
-                cacheService
-        );
-    }
+                availabilityService = new AvailabilityService(
+                                bookingRepository,
+                                cacheService);
+        }
 
-    @Test
-    void shouldReturnCachedDatesWithoutQueryingDatabase() {
+        @Test
+        void shouldReturnCachedDatesWithoutQueryingDatabase() {
 
-        Set<LocalDate> cachedDates = Set.of(
-                LocalDate.of(2026, 12, 10),
-                LocalDate.of(2026, 12, 11)
-        );
+                Set<LocalDate> cachedDates = Set.of(
+                                LocalDate.of(2026, 12, 10),
+                                LocalDate.of(2026, 12, 11));
 
-        when(cacheService.getUnavailableDates(propertyId, month))
-                .thenReturn(Optional.of(cachedDates));
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.of(cachedDates));
 
-        Set<LocalDate> result =
-                availabilityService.getUnavailableDates(propertyId, month);
+                Set<LocalDate> result = availabilityService.getUnavailableDates(propertyId, month);
 
-        assertThat(result).containsExactlyInAnyOrderElementsOf(cachedDates);
+                assertThat(result).containsExactlyInAnyOrderElementsOf(cachedDates);
 
-        verify(bookingRepository, never())
-                .findBookingDateRangesForAvailability(
-                        anyLong(),
-                        any(),
-                        any(),
-                        anyCollection()
-                );
+                verify(bookingRepository, never())
+                                .findBookingDateRangesForAvailability(
+                                                anyLong(),
+                                                any(),
+                                                any(),
+                                                anyCollection());
 
-        verify(cacheService, never())
-                .cacheUnavailableDates(anyLong(), any(), anySet());
-    }
+                verify(cacheService, never())
+                                .cacheUnavailableDates(anyLong(), any(), anySet());
+        }
 
-    @Test
-    void shouldQueryDatabaseAndPopulateCacheOnCacheMiss() {
+        @Test
+        void shouldQueryDatabaseAndPopulateCacheOnCacheMiss() {
 
-        when(cacheService.getUnavailableDates(propertyId, month))
-                .thenReturn(Optional.empty());
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.empty());
 
-        BookingDateRange range = mock(BookingDateRange.class);
+                BookingDateRange range = mock(BookingDateRange.class);
 
-        when(range.getCheckInDate())
-                .thenReturn(LocalDate.of(2026, 12, 10));
+                when(range.getCheckInDate())
+                                .thenReturn(LocalDate.of(2026, 12, 10));
 
-        when(range.getCheckOutDate())
-                .thenReturn(LocalDate.of(2026, 12, 13));
+                when(range.getCheckOutDate())
+                                .thenReturn(LocalDate.of(2026, 12, 13));
 
-        when(bookingRepository.findBookingDateRangesForAvailability(
-                eq(propertyId),
-                eq(LocalDate.of(2026, 12, 1)),
-                eq(LocalDate.of(2027, 1, 1)),
-                eq(List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED))
-        )).thenReturn(List.of(range));
+                when(bookingRepository.findBookingDateRangesForAvailability(
+                                eq(propertyId),
+                                eq(LocalDate.of(2026, 12, 1)),
+                                eq(LocalDate.of(2027, 1, 1)),
+                                eq(List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED))))
+                                .thenReturn(List.of(range));
 
-        Set<LocalDate> result =
-                availabilityService.getUnavailableDates(propertyId, month);
+                Set<LocalDate> result = availabilityService.getUnavailableDates(propertyId, month);
 
-        Set<LocalDate> expected = Set.of(
-                LocalDate.of(2026, 12, 10),
-                LocalDate.of(2026, 12, 11),
-                LocalDate.of(2026, 12, 12)
-        );
+                Set<LocalDate> expected = Set.of(
+                                LocalDate.of(2026, 12, 10),
+                                LocalDate.of(2026, 12, 11),
+                                LocalDate.of(2026, 12, 12));
 
-        assertThat(result).containsExactlyInAnyOrderElementsOf(expected);
+                assertThat(result).containsExactlyInAnyOrderElementsOf(expected);
 
-        verify(bookingRepository).findBookingDateRangesForAvailability(
-                eq(propertyId),
-                eq(LocalDate.of(2026, 12, 1)),
-                eq(LocalDate.of(2027, 1, 1)),
-                eq(List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED))
-        );
+                verify(bookingRepository).findBookingDateRangesForAvailability(
+                                eq(propertyId),
+                                eq(LocalDate.of(2026, 12, 1)),
+                                eq(LocalDate.of(2027, 1, 1)),
+                                eq(List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED)));
 
-        verify(cacheService).cacheUnavailableDates(
-                propertyId,
-                month,
-                expected
-        );
-    }
+                verify(cacheService).cacheUnavailableDates(
+                                propertyId,
+                                month,
+                                expected);
+        }
 
-    @Test
-    void shouldCacheEmptyCalendarWhenNoBookingsExist() {
+        @Test
+        void shouldCacheEmptyCalendarWhenNoBookingsExist() {
 
-        when(cacheService.getUnavailableDates(propertyId, month))
-                .thenReturn(Optional.empty());
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.empty());
 
-        when(bookingRepository.findBookingDateRangesForAvailability(
-                anyLong(),
-                any(),
-                any(),
-                anyCollection()
-        )).thenReturn(List.of());
+                when(bookingRepository.findBookingDateRangesForAvailability(
+                                anyLong(),
+                                any(),
+                                any(),
+                                anyCollection())).thenReturn(List.of());
 
-        Set<LocalDate> result =
-                availabilityService.getUnavailableDates(propertyId, month);
+                Set<LocalDate> result = availabilityService.getUnavailableDates(propertyId, month);
 
-        assertThat(result).isEmpty();
+                assertThat(result).isEmpty();
 
-        verify(cacheService).cacheUnavailableDates(
-                propertyId,
-                month,
-                Set.of()
-        );
-    }
+                verify(cacheService).cacheUnavailableDates(
+                                propertyId,
+                                month,
+                                Set.of());
+        }
 
-    @Test
-    void shouldClipBookingDatesToRequestedMonth() {
+        @Test
+        void shouldClipBookingDatesToRequestedMonth() {
 
-        when(cacheService.getUnavailableDates(propertyId, month))
-                .thenReturn(Optional.empty());
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.empty());
 
-        BookingDateRange range = mock(BookingDateRange.class);
+                BookingDateRange range = mock(BookingDateRange.class);
 
-        // Booking starts in November and ends in December.
-        when(range.getCheckInDate())
-                .thenReturn(LocalDate.of(2026, 11, 28));
+                // Booking starts in November and ends in December.
+                when(range.getCheckInDate())
+                                .thenReturn(LocalDate.of(2026, 11, 28));
 
-        when(range.getCheckOutDate())
-                .thenReturn(LocalDate.of(2026, 12, 3));
+                when(range.getCheckOutDate())
+                                .thenReturn(LocalDate.of(2026, 12, 3));
 
-        when(bookingRepository.findBookingDateRangesForAvailability(
-                anyLong(),
-                any(),
-                any(),
-                anyCollection()
-        )).thenReturn(List.of(range));
+                when(bookingRepository.findBookingDateRangesForAvailability(
+                                anyLong(),
+                                any(),
+                                any(),
+                                anyCollection())).thenReturn(List.of(range));
 
-        Set<LocalDate> result =
-                availabilityService.getUnavailableDates(propertyId, month);
+                Set<LocalDate> result = availabilityService.getUnavailableDates(propertyId, month);
 
-        assertThat(result).containsExactlyInAnyOrder(
-                LocalDate.of(2026, 12, 1),
-                LocalDate.of(2026, 12, 2)
-        );
-    }
+                assertThat(result).containsExactlyInAnyOrder(
+                                LocalDate.of(2026, 12, 1),
+                                LocalDate.of(2026, 12, 2));
+        }
 }

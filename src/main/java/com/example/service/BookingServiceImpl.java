@@ -2,10 +2,12 @@ package com.example.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
+import com.example.booking_api.availability.event.AvailabilityChangedEvent;
 import com.example.dto.BookingResponse;
 import com.example.dto.CreateBookingRequest;
 import com.example.entities.Booking;
@@ -35,13 +37,16 @@ public class BookingServiceImpl implements BookingService {
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
     private final PropertyRepository propertyRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public BookingServiceImpl(BookingRepository bookingRepository,
             UserRepository userRepository,
-            PropertyRepository propertyRepository) {
+            PropertyRepository propertyRepository,
+            ApplicationEventPublisher eventPublisher) {
         this.bookingRepository = bookingRepository;
         this.userRepository = userRepository;
         this.propertyRepository = propertyRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -77,6 +82,12 @@ public class BookingServiceImpl implements BookingService {
         booking.setStatus(BookingStatus.PENDING);
         Booking saved = bookingRepository.save(booking);
 
+        eventPublisher.publishEvent(
+                new AvailabilityChangedEvent(
+                        saved.getProperty().getId(),
+                        saved.getCheckInDate(),
+                        saved.getCheckOutDate()));
+
         log.info("Booking {} created for property {} by user {}",
                 saved.getId(), property.getId(), user.getId());
 
@@ -110,6 +121,12 @@ public class BookingServiceImpl implements BookingService {
         // Run the version-checked UPDATE now rather than at commit, so a
         // concurrent change fails here, before the success is logged.
         bookingRepository.flush();
+
+        eventPublisher.publishEvent(
+                new AvailabilityChangedEvent(
+                        booking.getProperty().getId(),
+                        booking.getCheckInDate(),
+                        booking.getCheckOutDate()));
 
         log.info("Booking {} cancelled", saved.getId());
 

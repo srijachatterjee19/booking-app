@@ -79,4 +79,37 @@ public class AvailabilityService {
 
         return unavailableDates;
     }
+
+    public Set<LocalDate> getUnavailableDates(
+            Long propertyId,
+            LocalDate checkIn,
+            LocalDate checkOut) {
+
+        if (checkIn == null || checkOut == null || !checkOut.isAfter(checkIn)) {
+            throw new IllegalArgumentException(
+                    "Check-out date must be after check-in date"
+            );
+        }
+
+        Set<LocalDate> unavailableDates = new TreeSet<>();
+
+        YearMonth currentMonth = YearMonth.from(checkIn);
+        YearMonth lastMonth = YearMonth.from(checkOut.minusDays(1));
+
+        while (!currentMonth.isAfter(lastMonth)) {
+
+            Set<LocalDate> monthlyUnavailableDates =
+                    getUnavailableDates(propertyId, currentMonth);
+
+            unavailableDates.addAll(monthlyUnavailableDates);
+
+            currentMonth = currentMonth.plusMonths(1);
+        }
+
+        // Return only dates inside the requested stay.
+        return unavailableDates.stream()
+                .filter(date -> !date.isBefore(checkIn))
+                .filter(date -> date.isBefore(checkOut))
+                .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
+    }
 }
