@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.Collection;
@@ -58,6 +59,7 @@ public interface BookingRepository
       @Param("checkOutDate") LocalDate checkOutDate,
       @Param("activeStatuses") Collection<BookingStatus> activeStatuses);
 
+  @Transactional(readOnly = true)
   @Query("""
       SELECT
           b.checkInDate AS checkInDate,

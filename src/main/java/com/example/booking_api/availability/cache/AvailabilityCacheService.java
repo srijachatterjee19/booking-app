@@ -1,5 +1,7 @@
 package com.example.booking_api.availability.cache;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -42,18 +45,34 @@ public class AvailabilityCacheService {
                 return 1
                 """, Long.class);
 
+    private static final Duration LOCK_TTL = Duration.ofSeconds(30);
+
+    private static final DefaultRedisScript<Long> RELEASE_LOCK_SCRIPT =
+            new DefaultRedisScript<>("""
+                if redis.call('GET', KEYS[1]) == ARGV[1] then
+                    return redis.call('DEL', KEYS[1])
+                end
+                return 0
+                """, Long.class);
+
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final Duration ttl;
+    private final Counter writeRejectedCounter;
 
     public AvailabilityCacheService(
             StringRedisTemplate redisTemplate,
             ObjectMapper objectMapper,
-            @Value("${app.cache.availability.ttl:PT6H}") Duration ttl) {
+            @Value("${app.cache.availability.ttl:PT6H}") Duration ttl,
+            MeterRegistry meterRegistry) {
 
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.ttl = ttl;
+
+        this.writeRejectedCounter = Counter.builder("availability.cache.write.rejected")
+                .description("Cache writes rejected because the month's generation changed")
+                .register(meterRegistry);
     }
 
     public Optional<Set<LocalDate>> getUnavailableDates(
@@ -141,6 +160,7 @@ public class AvailabilityCacheService {
             );
 
             if (result != null && result == 0L) {
+                writeRejectedCounter.increment();
                 log.debug("Skipped stale availability cache write for {}", cacheKey);
             }
 
@@ -164,6 +184,40 @@ public class AvailabilityCacheService {
         } catch (DataAccessException exception) {
             log.error("Redis cache invalidation failed for {}",
                     cacheKey, exception);
+        }
+    }
+
+    public Optional<String> tryAcquireLock(Long propertyId, YearMonth month) {
+        String lockKey = AvailabilityCacheKey.lockForMonth(propertyId, month);
+        String token = UUID.randomUUID().toString();
+
+        try {
+            Boolean acquired = redisTemplate.opsForValue()
+                    .setIfAbsent(lockKey, token, LOCK_TTL);
+
+            return Boolean.TRUE.equals(acquired)
+                    ? Optional.of(token)
+                    : Optional.empty();
+
+        } catch (DataAccessException exception) {
+            log.warn("Could not acquire availability cache lock: {}", lockKey,
+                    exception);
+            return Optional.empty();
+        }
+    }
+
+    public void releaseLock(Long propertyId, YearMonth month, String token) {
+        String lockKey = AvailabilityCacheKey.lockForMonth(propertyId, month);
+
+        try {
+            redisTemplate.execute(
+                    RELEASE_LOCK_SCRIPT,
+                    List.of(lockKey),
+                    token
+            );
+        } catch (DataAccessException exception) {
+            log.warn("Could not release availability cache lock: {}", lockKey,
+                    exception);
         }
     }
 }

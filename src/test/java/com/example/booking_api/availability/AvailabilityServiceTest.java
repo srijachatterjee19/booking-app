@@ -4,6 +4,8 @@ import com.example.booking_api.availability.cache.AvailabilityCacheService;
 import com.example.enums.BookingStatus;
 import com.example.repository.BookingDateRange;
 import com.example.repository.BookingRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -21,6 +23,7 @@ class AvailabilityServiceTest {
         private BookingRepository bookingRepository;
         private AvailabilityCacheService cacheService;
         private AvailabilityService availabilityService;
+        private MeterRegistry meterRegistry;
 
         private final Long propertyId = 101L;
         private final YearMonth month = YearMonth.of(2026, 12);
@@ -29,13 +32,18 @@ class AvailabilityServiceTest {
         void setUp() {
                 bookingRepository = mock(BookingRepository.class);
                 cacheService = mock(AvailabilityCacheService.class);
+                meterRegistry = new SimpleMeterRegistry();
 
                 availabilityService = new AvailabilityService(
                                 bookingRepository,
-                                cacheService);
+                                cacheService,
+                                meterRegistry);
 
                 when(cacheService.getGeneration(anyLong(), any()))
                                 .thenReturn(Optional.of("0"));
+
+                when(cacheService.tryAcquireLock(anyLong(), any()))
+                                .thenReturn(Optional.of("token"));
         }
 
         @Test
@@ -155,5 +163,61 @@ class AvailabilityServiceTest {
                 assertThat(result).containsExactlyInAnyOrder(
                                 LocalDate.of(2026, 12, 1),
                                 LocalDate.of(2026, 12, 2));
+        }
+
+        @Test
+        void shouldCountCacheHit() {
+
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.of(Set.of()));
+
+                availabilityService.getUnavailableDates(propertyId, month);
+
+                assertThat(count("availability.cache.hit")).isEqualTo(1.0);
+                assertThat(count("availability.cache.miss")).isZero();
+                assertThat(count("availability.cache.database.load")).isZero();
+        }
+
+        @Test
+        void shouldCountMissLockAcquiredAndDatabaseLoad() {
+
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.empty());
+
+                when(bookingRepository.findBookingDateRangesForAvailability(
+                                anyLong(),
+                                any(),
+                                any(),
+                                anyCollection())).thenReturn(List.of());
+
+                availabilityService.getUnavailableDates(propertyId, month);
+
+                assertThat(count("availability.cache.miss")).isEqualTo(1.0);
+                assertThat(count("availability.cache.lock.acquired")).isEqualTo(1.0);
+                assertThat(count("availability.cache.lock.contended")).isZero();
+                assertThat(count("availability.cache.database.load")).isEqualTo(1.0);
+        }
+
+        @Test
+        void shouldCountLockContentionWhenWaitingRequestReadsPopulatedCache() {
+
+                // First lookup misses; the next lookup (while waiting) hits.
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.empty())
+                                .thenReturn(Optional.of(Set.of()));
+
+                when(cacheService.tryAcquireLock(anyLong(), any()))
+                                .thenReturn(Optional.empty());
+
+                availabilityService.getUnavailableDates(propertyId, month);
+
+                assertThat(count("availability.cache.miss")).isEqualTo(1.0);
+                assertThat(count("availability.cache.lock.contended")).isEqualTo(1.0);
+                assertThat(count("availability.cache.lock.acquired")).isZero();
+                assertThat(count("availability.cache.database.load")).isZero();
+        }
+
+        private double count(String name) {
+                return meterRegistry.get(name).counter().count();
         }
 }

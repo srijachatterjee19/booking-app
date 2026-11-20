@@ -1,5 +1,7 @@
 package com.example.booking_api.availability.cache;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -23,11 +25,13 @@ class AvailabilityCacheServiceTest {
     private StringRedisTemplate redisTemplate;
     private ValueOperations<String, String> valueOperations;
     private AvailabilityCacheService cacheService;
+    private MeterRegistry meterRegistry;
 
     private final Long propertyId = 101L;
     private final YearMonth month = YearMonth.of(2026, 12);
     private final String key = "availability:property:101:2026-12";
     private final String versionKey = "availability:property:101:2026-12:version";
+    private final String lockKey = "availability:property:101:2026-12:lock";
     private final Duration ttl = Duration.ofHours(6);
 
     @BeforeEach
@@ -37,10 +41,13 @@ class AvailabilityCacheServiceTest {
 
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
+        meterRegistry = new SimpleMeterRegistry();
+
         cacheService = new AvailabilityCacheService(
                 redisTemplate,
                 new ObjectMapper(),
-                ttl
+                ttl,
+                meterRegistry
         );
     }
 
@@ -158,5 +165,71 @@ class AvailabilityCacheServiceTest {
         org.assertj.core.api.Assertions.assertThatCode(() ->
                 cacheService.evictMonth(propertyId, month)
         ).doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldReturnTokenWhenLockIsAvailable() {
+
+        when(valueOperations.setIfAbsent(
+                eq(lockKey), anyString(), eq(Duration.ofSeconds(30))))
+                .thenReturn(true);
+
+        Optional<String> token = cacheService.tryAcquireLock(propertyId, month);
+
+        assertThat(token).isPresent();
+        verify(valueOperations).setIfAbsent(
+                lockKey, token.get(), Duration.ofSeconds(30));
+    }
+
+    @Test
+    void shouldReturnEmptyWhenLockIsAlreadyHeld() {
+
+        when(valueOperations.setIfAbsent(
+                eq(lockKey), anyString(), any(Duration.class)))
+                .thenReturn(false);
+
+        Optional<String> token = cacheService.tryAcquireLock(propertyId, month);
+
+        assertThat(token).isEmpty();
+    }
+
+    @Test
+    void shouldReturnEmptyWhenRedisFailsDuringLockAcquisition() {
+
+        when(valueOperations.setIfAbsent(
+                eq(lockKey), anyString(), any(Duration.class)))
+                .thenThrow(new DataAccessResourceFailureException(
+                        "Redis unavailable"
+                ));
+
+        Optional<String> token = cacheService.tryAcquireLock(propertyId, month);
+
+        assertThat(token).isEmpty();
+    }
+
+    @Test
+    void shouldCountRejectedWriteWhenGenerationChanged() {
+
+        when(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(), any(), any()))
+                .thenReturn(0L);
+
+        cacheService.cacheUnavailableDates(propertyId, month, Set.of(), "0");
+
+        assertThat(meterRegistry.get("availability.cache.write.rejected")
+                .counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void shouldNotCountAcceptedWrite() {
+
+        when(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(), any(), any()))
+                .thenReturn(1L);
+
+        cacheService.cacheUnavailableDates(propertyId, month, Set.of(), "0");
+
+        assertThat(meterRegistry.get("availability.cache.write.rejected")
+                .counter().count()).isZero();
     }
 }

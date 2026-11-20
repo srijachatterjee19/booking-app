@@ -15,4 +15,8 @@ public final class AvailabilityCacheKey {
     public static String versionForMonth(Long propertyId, YearMonth month) {
         return forMonth(propertyId, month) + ":version";
     }
+
+    public static String lockForMonth(Long propertyId, YearMonth month) {
+        return forMonth(propertyId, month) + ":lock";
+    }
 }
