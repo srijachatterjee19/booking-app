@@ -33,6 +33,9 @@ class AvailabilityServiceTest {
                 availabilityService = new AvailabilityService(
                                 bookingRepository,
                                 cacheService);
+
+                when(cacheService.getGeneration(anyLong(), any()))
+                                .thenReturn(Optional.of("0"));
         }
 
         @Test
@@ -57,7 +60,7 @@ class AvailabilityServiceTest {
                                                 anyCollection());
 
                 verify(cacheService, never())
-                                .cacheUnavailableDates(anyLong(), any(), anySet());
+                                .cacheUnavailableDates(anyLong(), any(), anySet(), anyString());
         }
 
         @Test
@@ -99,7 +102,8 @@ class AvailabilityServiceTest {
                 verify(cacheService).cacheUnavailableDates(
                                 propertyId,
                                 month,
-                                expected);
+                                expected,
+                                "0");
         }
 
         @Test
@@ -121,7 +125,8 @@ class AvailabilityServiceTest {
                 verify(cacheService).cacheUnavailableDates(
                                 propertyId,
                                 month,
-                                Set.of());
+                                Set.of(),
+                                "0");
         }
 
         @Test

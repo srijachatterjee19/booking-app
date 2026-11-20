@@ -5,11 +5,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -25,6 +27,7 @@ class AvailabilityCacheServiceTest {
     private final Long propertyId = 101L;
     private final YearMonth month = YearMonth.of(2026, 12);
     private final String key = "availability:property:101:2026-12";
+    private final String versionKey = "availability:property:101:2026-12:version";
     private final Duration ttl = Duration.ofHours(6);
 
     @BeforeEach
@@ -74,27 +77,38 @@ class AvailabilityCacheServiceTest {
                 LocalDate.of(2026, 12, 11)
         );
 
-        cacheService.cacheUnavailableDates(propertyId, month, dates);
+        cacheService.cacheUnavailableDates(propertyId, month, dates, "0");
 
-        verify(valueOperations).set(
-                eq(key),
+        verify(redisTemplate).execute(
+                any(RedisScript.class),
+                eq(List.of(versionKey, key)),
+                eq("0"),
                 eq("[\"2026-12-10\",\"2026-12-11\"]"),
-                eq(ttl)
+                eq(String.valueOf(ttl.toMillis()))
         );
     }
 
     @Test
     void shouldCacheAnEmptyAvailabilityCalendar() {
-        cacheService.cacheUnavailableDates(propertyId, month, Set.of());
+        cacheService.cacheUnavailableDates(propertyId, month, Set.of(), "0");
 
-        verify(valueOperations).set(key, "[]", ttl);
+        verify(redisTemplate).execute(
+                any(RedisScript.class),
+                eq(List.of(versionKey, key)),
+                eq("0"),
+                eq("[]"),
+                eq(String.valueOf(ttl.toMillis()))
+        );
     }
 
     @Test
     void shouldEvictMonthlyAvailabilityCache() {
         cacheService.evictMonth(propertyId, month);
 
-        verify(redisTemplate).delete(key);
+        verify(redisTemplate).execute(
+                any(RedisScript.class),
+                eq(List.of(versionKey, key))
+        );
     }
 
     @Test
@@ -116,10 +130,12 @@ class AvailabilityCacheServiceTest {
 
         doThrow(new DataAccessResourceFailureException(
                 "Redis unavailable"
-        )).when(valueOperations).set(
-                anyString(),
-                anyString(),
-                any(Duration.class)
+        )).when(redisTemplate).execute(
+                any(RedisScript.class),
+                anyList(),
+                any(),
+                any(),
+                any()
         );
 
         Set<LocalDate> dates = Set.of(
@@ -127,14 +143,14 @@ class AvailabilityCacheServiceTest {
         );
 
         org.assertj.core.api.Assertions.assertThatCode(() ->
-                cacheService.cacheUnavailableDates(propertyId, month, dates)
+                cacheService.cacheUnavailableDates(propertyId, month, dates, "0")
         ).doesNotThrowAnyException();
     }
 
     @Test
     void shouldNotFailWhenRedisEvictionFails() {
 
-        when(redisTemplate.delete(key))
+        when(redisTemplate.execute(any(RedisScript.class), anyList()))
                 .thenThrow(new DataAccessResourceFailureException(
                         "Redis unavailable"
                 ));

@@ -11,4 +11,8 @@ public final class AvailabilityCacheKey {
     public static String forMonth(Long propertyId, YearMonth month) {
         return PREFIX + propertyId + ":" + month;
     }
+
+    public static String versionForMonth(Long propertyId, YearMonth month) {
+        return forMonth(propertyId, month) + ":version";
+    }
 }

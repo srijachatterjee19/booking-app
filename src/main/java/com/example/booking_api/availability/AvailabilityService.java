@@ -31,51 +31,53 @@ public class AvailabilityService {
     }
 
     @Transactional(readOnly = true)
-    public Set<LocalDate> getUnavailableDates(
-            Long propertyId,
-            YearMonth month) {
+    public Set<LocalDate> getUnavailableDates(Long propertyId, YearMonth month) {
 
-        // 1. Check Redis first
         var cachedDates = cacheService.getUnavailableDates(propertyId, month);
 
         if (cachedDates.isPresent()) {
             return cachedDates.get();
         }
 
-        // 2. Cache miss: query PostgreSQL
+        // Capture the generation before querying PostgreSQL.
+        String generation = cacheService
+                .getGeneration(propertyId, month)
+                .orElse(null);
+
         LocalDate monthStart = month.atDay(1);
         LocalDate monthEnd = month.plusMonths(1).atDay(1);
 
-        Collection<BookingDateRange> bookingRanges = bookingRepository.findBookingDateRangesForAvailability(
-                propertyId,
-                monthStart,
-                monthEnd,
-                ACTIVE_STATUSES);
+        Collection<BookingDateRange> bookingRanges =
+                bookingRepository.findBookingDateRangesForAvailability(
+                        propertyId,
+                        monthStart,
+                        monthEnd,
+                        ACTIVE_STATUSES
+                );
 
-        // 3. Expand booking ranges into unavailable dates
         Set<LocalDate> unavailableDates = new TreeSet<>();
 
         for (BookingDateRange booking : bookingRanges) {
-
             LocalDate start = booking.getCheckInDate().isBefore(monthStart)
-                    ? monthStart
-                    : booking.getCheckInDate();
+                    ? monthStart : booking.getCheckInDate();
 
             LocalDate end = booking.getCheckOutDate().isAfter(monthEnd)
-                    ? monthEnd
-                    : booking.getCheckOutDate();
+                    ? monthEnd : booking.getCheckOutDate();
 
-            for (LocalDate date = start; date.isBefore(end); date = date.plusDays(1)) {
+            for (LocalDate date = start;
+                 date.isBefore(end);
+                 date = date.plusDays(1)) {
 
                 unavailableDates.add(date);
             }
         }
 
-        // 4. Populate Redis
-        cacheService.cacheUnavailableDates(
-                propertyId,
-                month,
-                unavailableDates);
+        // Don't cache if Redis was unavailable when we read the generation.
+        if (generation != null) {
+            cacheService.cacheUnavailableDates(
+                    propertyId, month, unavailableDates, generation
+            );
+        }
 
         return unavailableDates;
     }

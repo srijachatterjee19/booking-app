@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -13,6 +14,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -23,6 +25,22 @@ public class AvailabilityCacheService {
 
     private static final Logger log =
             LoggerFactory.getLogger(AvailabilityCacheService.class);
+
+    private static final DefaultRedisScript<Long> CACHE_IF_VERSION_MATCHES =
+            new DefaultRedisScript<>("""
+                if (redis.call('GET', KEYS[1]) or '0') == ARGV[1] then
+                    redis.call('PSETEX', KEYS[2], ARGV[3], ARGV[2])
+                    return 1
+                end
+                return 0
+                """, Long.class);
+
+    private static final DefaultRedisScript<Long> INCREMENT_VERSION_AND_EVICT =
+            new DefaultRedisScript<>("""
+                redis.call('INCR', KEYS[1])
+                redis.call('DEL', KEYS[2])
+                return 1
+                """, Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
@@ -85,12 +103,27 @@ public class AvailabilityCacheService {
         }
     }
 
+    public Optional<String> getGeneration(Long propertyId, YearMonth month) {
+        String versionKey = AvailabilityCacheKey.versionForMonth(propertyId, month);
+
+        try {
+            String generation = redisTemplate.opsForValue().get(versionKey);
+            return Optional.ofNullable(generation).or(() -> Optional.of("0"));
+        } catch (DataAccessException exception) {
+            log.warn("Could not read availability cache generation for {}",
+                    versionKey, exception);
+            return Optional.empty();
+        }
+    }
+
     public void cacheUnavailableDates(
             Long propertyId,
             YearMonth month,
-            Set<LocalDate> unavailableDates) {
+            Set<LocalDate> unavailableDates,
+            String expectedGeneration) {
 
-        String key = AvailabilityCacheKey.forMonth(propertyId, month);
+        String cacheKey = AvailabilityCacheKey.forMonth(propertyId, month);
+        String versionKey = AvailabilityCacheKey.versionForMonth(propertyId, month);
 
         try {
             Set<String> dates = unavailableDates.stream()
@@ -99,28 +132,38 @@ public class AvailabilityCacheService {
 
             String serializedDates = objectMapper.writeValueAsString(dates);
 
-            redisTemplate.opsForValue().set(key, serializedDates, ttl);
+            Long result = redisTemplate.execute(
+                    CACHE_IF_VERSION_MATCHES,
+                    List.of(versionKey, cacheKey),
+                    expectedGeneration,
+                    serializedDates,
+                    String.valueOf(ttl.toMillis())
+            );
+
+            if (result != null && result == 0L) {
+                log.debug("Skipped stale availability cache write for {}", cacheKey);
+            }
 
         } catch (JacksonException exception) {
-            log.error("Could not serialize availability cache for key {}",
-                    key, exception);
-
+            log.error("Could not serialize availability cache for {}",
+                    cacheKey, exception);
         } catch (DataAccessException exception) {
-            log.warn("Redis write failed for key {}. Availability result will not be cached.",
-                    key, exception);
+            log.warn("Redis cache write failed for {}", cacheKey, exception);
         }
     }
 
     public void evictMonth(Long propertyId, YearMonth month) {
-
-        String key = AvailabilityCacheKey.forMonth(propertyId, month);
+        String cacheKey = AvailabilityCacheKey.forMonth(propertyId, month);
+        String versionKey = AvailabilityCacheKey.versionForMonth(propertyId, month);
 
         try {
-            redisTemplate.delete(key);
-
+            redisTemplate.execute(
+                    INCREMENT_VERSION_AND_EVICT,
+                    List.of(versionKey, cacheKey)
+            );
         } catch (DataAccessException exception) {
-            log.error("Redis cache invalidation failed for key {}. Cached data may remain stale until expiry.",
-                    key, exception);
+            log.error("Redis cache invalidation failed for {}",
+                    cacheKey, exception);
         }
     }
 }
