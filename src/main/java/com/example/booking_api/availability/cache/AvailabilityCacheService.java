@@ -1,6 +1,9 @@
 package com.example.booking_api.availability.cache;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
@@ -17,6 +20,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class AvailabilityCacheService {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(AvailabilityCacheService.class);
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
@@ -38,7 +44,15 @@ public class AvailabilityCacheService {
 
         String key = AvailabilityCacheKey.forMonth(propertyId, month);
 
-        String cachedValue = redisTemplate.opsForValue().get(key);
+        final String cachedValue;
+
+        try {
+            cachedValue = redisTemplate.opsForValue().get(key);
+        } catch (DataAccessException exception) {
+            log.warn("Redis read failed for key {}. Falling back to database.",
+                    key, exception);
+            return Optional.empty();
+        }
 
         if (cachedValue == null) {
             return Optional.empty();
@@ -57,10 +71,17 @@ public class AvailabilityCacheService {
             return Optional.of(unavailableDates);
 
         } catch (RuntimeException exception) {
-            throw new IllegalStateException(
-                    "Failed to deserialize availability cache for key: " + key,
-                    exception
-            );
+            log.warn("Invalid availability cache entry for key {}. Treating as cache miss.",
+                    key, exception);
+
+            try {
+                redisTemplate.delete(key);
+            } catch (DataAccessException evictionException) {
+                log.warn("Could not evict invalid cache entry: {}", key,
+                        evictionException);
+            }
+
+            return Optional.empty();
         }
     }
 
@@ -78,22 +99,28 @@ public class AvailabilityCacheService {
 
             String serializedDates = objectMapper.writeValueAsString(dates);
 
-            redisTemplate.opsForValue().set(
-                    key,
-                    serializedDates,
-                    ttl
-            );
+            redisTemplate.opsForValue().set(key, serializedDates, ttl);
 
         } catch (JacksonException exception) {
-            throw new IllegalStateException(
-                    "Failed to serialize availability cache for key: " + key,
-                    exception
-            );
+            log.error("Could not serialize availability cache for key {}",
+                    key, exception);
+
+        } catch (DataAccessException exception) {
+            log.warn("Redis write failed for key {}. Availability result will not be cached.",
+                    key, exception);
         }
     }
 
     public void evictMonth(Long propertyId, YearMonth month) {
+
         String key = AvailabilityCacheKey.forMonth(propertyId, month);
-        redisTemplate.delete(key);
+
+        try {
+            redisTemplate.delete(key);
+
+        } catch (DataAccessException exception) {
+            log.error("Redis cache invalidation failed for key {}. Cached data may remain stale until expiry.",
+                    key, exception);
+        }
     }
 }

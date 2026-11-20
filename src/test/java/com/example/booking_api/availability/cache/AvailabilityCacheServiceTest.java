@@ -2,6 +2,7 @@ package com.example.booking_api.availability.cache;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.ObjectMapper;
@@ -94,5 +95,52 @@ class AvailabilityCacheServiceTest {
         cacheService.evictMonth(propertyId, month);
 
         verify(redisTemplate).delete(key);
+    }
+
+    @Test
+    void shouldReturnCacheMissWhenRedisReadFails() {
+
+        when(valueOperations.get(key))
+                .thenThrow(new DataAccessResourceFailureException(
+                        "Redis unavailable"
+                ));
+
+        Optional<Set<LocalDate>> result =
+                cacheService.getUnavailableDates(propertyId, month);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void shouldNotFailWhenRedisWriteFails() {
+
+        doThrow(new DataAccessResourceFailureException(
+                "Redis unavailable"
+        )).when(valueOperations).set(
+                anyString(),
+                anyString(),
+                any(Duration.class)
+        );
+
+        Set<LocalDate> dates = Set.of(
+                LocalDate.of(2026, 12, 10)
+        );
+
+        org.assertj.core.api.Assertions.assertThatCode(() ->
+                cacheService.cacheUnavailableDates(propertyId, month, dates)
+        ).doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldNotFailWhenRedisEvictionFails() {
+
+        when(redisTemplate.delete(key))
+                .thenThrow(new DataAccessResourceFailureException(
+                        "Redis unavailable"
+                ));
+
+        org.assertj.core.api.Assertions.assertThatCode(() ->
+                cacheService.evictMonth(propertyId, month)
+        ).doesNotThrowAnyException();
     }
 }
