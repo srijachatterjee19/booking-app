@@ -766,6 +766,93 @@ So the cache can make the availability endpoint show **out-of-date** data, but i
 
 A lost invalidation is not retried. To make it recoverable, write an outbox row in the same transaction as the booking and have a background worker evict the cache, marking the row done only after Redis confirms. That would also cover the crash case, which is currently invisible. Lowering the TTL is the simpler alternative: it shortens the worst case, at the cost of more PostgreSQL queries.
 
+## Testing the cache metrics manually
+
+### Start everything
+
+```bash
+docker compose up -d postgres redis
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+```
+
+Run the commands below in a second terminal.
+
+### Check the metrics exist
+
+All of them start at `0`:
+
+```bash
+curl http://localhost:8080/actuator/metrics/availability.database.query
+curl http://localhost:8080/actuator/metrics/availability.cache.invalidations
+curl http://localhost:8080/actuator/metrics/availability.cache.redis.errors
+```
+
+### Test the PostgreSQL timer
+
+Request a month that isn't cached yet, then request it again:
+
+```bash
+curl "http://localhost:8080/api/properties/1/availability?checkIn=2029-01-10&checkOut=2029-01-12"
+curl "http://localhost:8080/api/properties/1/availability?checkIn=2029-01-10&checkOut=2029-01-12"
+curl http://localhost:8080/actuator/metrics/availability.database.query
+```
+
+✅ `COUNT` should be `1`, not `2`, because the second request is served from Redis. `TOTAL_TIME` and `MAX` should be above `0` (they are in seconds).
+
+If you repeat the test, pick a new month (`2029-02`, `2029-03`, …), because months you've already requested are cached for 6 hours.
+
+### Test a successful invalidation
+
+Create a booking while Redis is up:
+
+```bash
+curl -X POST http://localhost:8080/api/bookings \
+  -H 'Content-Type: application/json' \
+  -d '{"userId":1,"propertyId":1,"checkInDate":"2032-01-01","checkOutDate":"2032-01-03"}'
+
+curl "http://localhost:8080/actuator/metrics/availability.cache.invalidations?tag=outcome:success"
+```
+
+✅ The booking returns `201`, and `success` goes up by 1.
+
+### Test failures
+
+Stop Redis, then create a booking and request availability:
+
+```bash
+docker stop booking-redis
+
+curl -X POST http://localhost:8080/api/bookings \
+  -H 'Content-Type: application/json' \
+  -d '{"userId":1,"propertyId":1,"checkInDate":"2032-02-01","checkOutDate":"2032-02-03"}'
+
+curl -w "\n%{time_total}s\n" "http://localhost:8080/api/properties/1/availability?checkIn=2029-05-10&checkOut=2029-05-12"
+```
+
+Then check the counters:
+
+```bash
+curl "http://localhost:8080/actuator/metrics/availability.cache.invalidations?tag=outcome:failure"
+curl "http://localhost:8080/actuator/metrics/availability.cache.redis.errors?tag=operation:invalidate"
+curl "http://localhost:8080/actuator/metrics/availability.cache.redis.errors?tag=operation:read"
+curl "http://localhost:8080/actuator/metrics/availability.cache.redis.errors?tag=operation:lock"
+```
+
+✅ Expected:
+
+- The booking still returns `201`: a Redis failure does not break bookings.
+- `invalidations{outcome=failure}` = 1 and `redis.errors{operation=invalidate}` = 1.
+- The availability request returns `200` from PostgreSQL, but takes about 5 s (see [Redis error metric](#redis-error-metric)).
+- `read` goes up by about 50 and `lock` by 1.
+
+### Clean up
+
+```bash
+docker start booking-redis
+```
+
+Stop the app with `Ctrl+C`. Bookings created during the test stay in the dev database.
+
 ## Entity relationships
 
 Each `Booking` references a `User` and a `Property`:
