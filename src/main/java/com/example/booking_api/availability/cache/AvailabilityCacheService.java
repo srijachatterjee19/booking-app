@@ -59,6 +59,10 @@ public class AvailabilityCacheService {
     private final ObjectMapper objectMapper;
     private final Duration ttl;
     private final Counter writeRejectedCounter;
+    private final Counter redisReadErrorCounter;
+    private final Counter redisWriteErrorCounter;
+    private final Counter redisInvalidateErrorCounter;
+    private final Counter redisLockErrorCounter;
 
     public AvailabilityCacheService(
             StringRedisTemplate redisTemplate,
@@ -73,6 +77,18 @@ public class AvailabilityCacheService {
         this.writeRejectedCounter = Counter.builder("availability.cache.write.rejected")
                 .description("Cache writes rejected because the month's generation changed")
                 .register(meterRegistry);
+
+        this.redisReadErrorCounter = redisErrorCounter(meterRegistry, "read");
+        this.redisWriteErrorCounter = redisErrorCounter(meterRegistry, "write");
+        this.redisInvalidateErrorCounter = redisErrorCounter(meterRegistry, "invalidate");
+        this.redisLockErrorCounter = redisErrorCounter(meterRegistry, "lock");
+    }
+
+    private static Counter redisErrorCounter(MeterRegistry meterRegistry, String operation) {
+        return Counter.builder("availability.cache.redis.errors")
+                .description("Redis operations that failed with a DataAccessException")
+                .tag("operation", operation)
+                .register(meterRegistry);
     }
 
     public Optional<Set<LocalDate>> getUnavailableDates(
@@ -86,6 +102,7 @@ public class AvailabilityCacheService {
         try {
             cachedValue = redisTemplate.opsForValue().get(key);
         } catch (DataAccessException exception) {
+            redisReadErrorCounter.increment();
             log.warn("Redis read failed for key {}. Falling back to database.",
                     key, exception);
             return Optional.empty();
@@ -114,6 +131,7 @@ public class AvailabilityCacheService {
             try {
                 redisTemplate.delete(key);
             } catch (DataAccessException evictionException) {
+                redisWriteErrorCounter.increment();
                 log.warn("Could not evict invalid cache entry: {}", key,
                         evictionException);
             }
@@ -129,6 +147,7 @@ public class AvailabilityCacheService {
             String generation = redisTemplate.opsForValue().get(versionKey);
             return Optional.ofNullable(generation).or(() -> Optional.of("0"));
         } catch (DataAccessException exception) {
+            redisReadErrorCounter.increment();
             log.warn("Could not read availability cache generation for {}",
                     versionKey, exception);
             return Optional.empty();
@@ -168,6 +187,7 @@ public class AvailabilityCacheService {
             log.error("Could not serialize availability cache for {}",
                     cacheKey, exception);
         } catch (DataAccessException exception) {
+            redisWriteErrorCounter.increment();
             log.warn("Redis cache write failed for {}", cacheKey, exception);
         }
     }
@@ -182,6 +202,7 @@ public class AvailabilityCacheService {
                     List.of(versionKey, cacheKey)
             );
         } catch (DataAccessException exception) {
+            redisInvalidateErrorCounter.increment();
             log.error("Redis cache invalidation failed for {}",
                     cacheKey, exception);
         }
@@ -200,6 +221,7 @@ public class AvailabilityCacheService {
                     : Optional.empty();
 
         } catch (DataAccessException exception) {
+            redisLockErrorCounter.increment();
             log.warn("Could not acquire availability cache lock: {}", lockKey,
                     exception);
             return Optional.empty();
@@ -216,6 +238,7 @@ public class AvailabilityCacheService {
                     token
             );
         } catch (DataAccessException exception) {
+            redisLockErrorCounter.increment();
             log.warn("Could not release availability cache lock: {}", lockKey,
                     exception);
         }

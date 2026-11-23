@@ -608,6 +608,63 @@ Connection is not available, request timed out after 5005ms (total=0, active=0, 
 - **First request after the outage (0.02 s):** the pool still held connections that PostgreSQL had just closed while shutting down, so the error came back immediately.
 - **Later requests (5.01 s):** the pool was empty, so each request waited the full timeout trying to open a new connection.
 
+## Redis error metric
+
+Redis failures never fail a request: reads fall back to PostgreSQL, and failed writes, invalidations and lock calls are logged and skipped. Because they are handled silently, they are counted so an outage shows up in metrics, not only in the logs.
+
+| Metric                            | Type    | Tag         |
+| --------------------------------- | ------- | ----------- |
+| `availability.cache.redis.errors` | Counter | `operation` |
+
+The counter is incremented whenever a Redis call in `AvailabilityCacheService` throws a `DataAccessException`. The `operation` tag says which kind of call failed:
+
+| `operation`  | Counted when this fails                                            | Effect of the failure                                       |
+| ------------ | ------------------------------------------------------------------ | ----------------------------------------------------------- |
+| `read`       | Reading a cached month, or reading a month's generation            | Request falls back to PostgreSQL                            |
+| `write`      | Writing a month to the cache, or deleting a corrupt cache entry    | Response is still returned; the next request misses again   |
+| `invalidate` | Evicting a month after a booking commits (`evictMonth`)            | **Stale availability may be served until the TTL expires**  |
+| `lock`       | Acquiring or releasing the cache loader lock                       | Request falls back to PostgreSQL; an unreleased lock expires after 30 s |
+
+All four tag values are registered at startup, so they report `0` before any failure. A cache miss (key not found) is normal behaviour and is not counted.
+
+`invalidate` is the one to alert on: unlike the others, it can leave wrong data in the cache.
+
+### Viewing it
+
+The metrics endpoint is exposed only in the `dev` profile (`management.endpoints.web.exposure.include=health,metrics`):
+
+```bash
+# Total across all operations
+curl http://localhost:8080/actuator/metrics/availability.cache.redis.errors
+
+# One operation
+curl "http://localhost:8080/actuator/metrics/availability.cache.redis.errors?tag=operation:invalidate"
+```
+
+```json
+{
+  "name": "availability.cache.redis.errors",
+  "description": "Redis operations that failed with a DataAccessException",
+  "measurements": [{ "statistic": "COUNT", "value": 1.0 }],
+  "availableTags": [{ "tag": "operation", "values": ["lock", "read", "invalidate", "write"] }]
+}
+```
+
+### Tested
+
+**Unit tests** (`AvailabilityCacheServiceTest`): each operation's failure increments only its own tag; successful calls and cache misses increment nothing; all tags start at `0`.
+
+**Manually,** with the app running in the `dev` profile and Redis stopped with `docker stop booking-redis`:
+
+| Test                                     | Expected                                       | Measured                                   |
+| ---------------------------------------- | ---------------------------------------------- | ------------------------------------------ |
+| Redis running, availability request      | All tags `0`                                   | All `0`                                    |
+| Redis stopped, 3 availability requests   | `200` from PostgreSQL; `read` and `lock` rise  | All `200`; `read` = 153, `lock` = 3        |
+| Redis stopped, create a booking          | `201`; `invalidate` = 1                        | `201`; `invalidate` = 1                    |
+| Redis stopped                            | `write` stays `0` (no load reaches the write)  | `0`                                        |
+
+**Why `read` rises by about 50 per request:** when Redis is down, the lock cannot be acquired, so `AvailabilityService` treats it as contention and polls the cache (`CACHE_WAIT_ATTEMPTS` = 50, every 100 ms) before falling back to PostgreSQL. Every poll is a real failed read and is counted. This also means **each availability request takes about 5 s while Redis is down** (measured: 5.28 s).
+
 ## Entity relationships
 
 Each `Booking` references a `User` and a `Property`:

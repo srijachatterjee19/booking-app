@@ -232,4 +232,130 @@ class AvailabilityCacheServiceTest {
         assertThat(meterRegistry.get("availability.cache.write.rejected")
                 .counter().count()).isZero();
     }
+
+    // --- availability.cache.redis.errors{operation=...} ---
+
+    private double redisErrors(String operation) {
+        return meterRegistry.get("availability.cache.redis.errors")
+                .tag("operation", operation)
+                .counter().count();
+    }
+
+    @Test
+    void shouldRegisterRedisErrorCountersAtZero() {
+        assertThat(redisErrors("read")).isZero();
+        assertThat(redisErrors("write")).isZero();
+        assertThat(redisErrors("invalidate")).isZero();
+        assertThat(redisErrors("lock")).isZero();
+    }
+
+    @Test
+    void shouldCountReadErrorWhenRedisReadFails() {
+        when(valueOperations.get(key))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        cacheService.getUnavailableDates(propertyId, month);
+
+        assertThat(redisErrors("read")).isEqualTo(1.0);
+        assertThat(redisErrors("write")).isZero();
+        assertThat(redisErrors("invalidate")).isZero();
+        assertThat(redisErrors("lock")).isZero();
+    }
+
+    @Test
+    void shouldCountReadErrorWhenGenerationReadFails() {
+        when(valueOperations.get(versionKey))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        Optional<String> generation = cacheService.getGeneration(propertyId, month);
+
+        assertThat(generation).isEmpty();
+        assertThat(redisErrors("read")).isEqualTo(1.0);
+    }
+
+    @Test
+    void shouldCountWriteErrorWhenRedisWriteFails() {
+        when(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(), any(), any()))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        cacheService.cacheUnavailableDates(propertyId, month, Set.of(), "0");
+
+        assertThat(redisErrors("write")).isEqualTo(1.0);
+        assertThat(redisErrors("read")).isZero();
+    }
+
+    @Test
+    void shouldCountWriteErrorWhenEvictingCorruptEntryFails() {
+        when(valueOperations.get(key)).thenReturn("not-json");
+        when(redisTemplate.delete(key))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        Optional<Set<LocalDate>> result =
+                cacheService.getUnavailableDates(propertyId, month);
+
+        assertThat(result).isEmpty();
+        assertThat(redisErrors("write")).isEqualTo(1.0);
+        assertThat(redisErrors("read")).isZero();
+    }
+
+    @Test
+    void shouldCountInvalidateErrorWhenEvictionFails() {
+        when(redisTemplate.execute(any(RedisScript.class), anyList()))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        cacheService.evictMonth(propertyId, month);
+
+        assertThat(redisErrors("invalidate")).isEqualTo(1.0);
+        assertThat(redisErrors("write")).isZero();
+    }
+
+    @Test
+    void shouldCountLockErrorWhenLockAcquisitionFails() {
+        when(valueOperations.setIfAbsent(
+                eq(lockKey), anyString(), any(Duration.class)))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        cacheService.tryAcquireLock(propertyId, month);
+
+        assertThat(redisErrors("lock")).isEqualTo(1.0);
+    }
+
+    @Test
+    void shouldCountLockErrorWhenLockReleaseFails() {
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any()))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        cacheService.releaseLock(propertyId, month, "token");
+
+        assertThat(redisErrors("lock")).isEqualTo(1.0);
+    }
+
+    @Test
+    void shouldNotCountRedisErrorsWhenOperationsSucceed() {
+        when(valueOperations.get(key)).thenReturn("[\"2026-12-10\"]");
+        when(valueOperations.setIfAbsent(
+                eq(lockKey), anyString(), any(Duration.class)))
+                .thenReturn(true);
+
+        cacheService.getUnavailableDates(propertyId, month);
+        cacheService.cacheUnavailableDates(propertyId, month, Set.of(), "0");
+        cacheService.evictMonth(propertyId, month);
+        cacheService.tryAcquireLock(propertyId, month);
+
+        assertThat(redisErrors("read")).isZero();
+        assertThat(redisErrors("write")).isZero();
+        assertThat(redisErrors("invalidate")).isZero();
+        assertThat(redisErrors("lock")).isZero();
+    }
+
+    // A miss (key absent) is normal behaviour, not a Redis error.
+    @Test
+    void shouldNotCountCacheMissAsRedisError() {
+        when(valueOperations.get(key)).thenReturn(null);
+
+        cacheService.getUnavailableDates(propertyId, month);
+
+        assertThat(redisErrors("read")).isZero();
+    }
 }
