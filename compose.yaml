@@ -25,6 +25,20 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    container_name: booking-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   app:
     build: .
     container_name: booking-api
@@ -32,13 +46,18 @@ services:
       postgres:
         # Wait until the health check passes, not just until the container starts.
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       # Service name and container port on the Compose network, not localhost:5433.
       DB_URL: jdbc:postgresql://postgres:5432/booking_db
       DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is not set}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
     ports:
       - "8080:8080"
 
 volumes:
   booking_data:
+  redis_data:

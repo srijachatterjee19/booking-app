@@ -2,10 +2,12 @@ package com.example.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
+import com.example.booking_api.availability.event.AvailabilityChangedEvent;
 import com.example.dto.BookingResponse;
 import com.example.dto.CreateBookingRequest;
 import com.example.entities.Booking;
@@ -30,142 +32,157 @@ import java.util.List;
 @Transactional(readOnly = true)
 public class BookingServiceImpl implements BookingService {
 
-    private static final Logger log = LoggerFactory.getLogger(BookingServiceImpl.class);
+        private static final Logger log = LoggerFactory.getLogger(BookingServiceImpl.class);
 
-    private final BookingRepository bookingRepository;
-    private final UserRepository userRepository;
-    private final PropertyRepository propertyRepository;
+        private final BookingRepository bookingRepository;
+        private final UserRepository userRepository;
+        private final PropertyRepository propertyRepository;
+        private final ApplicationEventPublisher eventPublisher;
 
-    public BookingServiceImpl(BookingRepository bookingRepository,
-            UserRepository userRepository,
-            PropertyRepository propertyRepository) {
-        this.bookingRepository = bookingRepository;
-        this.userRepository = userRepository;
-        this.propertyRepository = propertyRepository;
-    }
-
-    @Override
-    @Transactional
-    public BookingResponse createBooking(CreateBookingRequest request) {
-        User user = userRepository.findById(request.getUserId())
-                .orElseThrow(() -> new UserNotFoundException(request.getUserId()));
-
-        // Locks the property row until this transaction ends, so concurrent
-        // bookings for the same property run the availability check one at a time.
-        Property property = propertyRepository.findByIdForUpdate(request.getPropertyId())
-                .orElseThrow(() -> new PropertyNotFoundException(request.getPropertyId()));
-
-        List<BookingStatus> activeStatuses = List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED);
-
-        boolean overlapping = bookingRepository.existsOverlappingBooking(
-                property.getId(),
-                request.getCheckInDate(),
-                request.getCheckOutDate(),
-                activeStatuses);
-
-        if (overlapping) {
-            log.info("Booking rejected: property {} unavailable from {} to {}",
-                    property.getId(), request.getCheckInDate(), request.getCheckOutDate());
-            throw new PropertyUnavailableException(
-                    property.getId(), request.getCheckInDate(), request.getCheckOutDate());
+        public BookingServiceImpl(BookingRepository bookingRepository,
+                        UserRepository userRepository,
+                        PropertyRepository propertyRepository,
+                        ApplicationEventPublisher eventPublisher) {
+                this.bookingRepository = bookingRepository;
+                this.userRepository = userRepository;
+                this.propertyRepository = propertyRepository;
+                this.eventPublisher = eventPublisher;
         }
 
-        Booking booking = new Booking();
-        booking.setUser(user);
-        booking.setProperty(property);
-        booking.setStayDates(request.getCheckInDate(), request.getCheckOutDate());
-        booking.setStatus(BookingStatus.PENDING);
-        Booking saved = bookingRepository.save(booking);
+        @Override
+        @Transactional
+        public BookingResponse createBooking(CreateBookingRequest request) {
+                User user = userRepository.findById(request.getUserId())
+                                .orElseThrow(() -> new UserNotFoundException(request.getUserId()));
 
-        log.info("Booking {} created for property {} by user {}",
-                saved.getId(), property.getId(), user.getId());
+                // Locks the property row until this transaction ends, so concurrent
+                // bookings for the same property run the availability check one at a time.
+                Property property = propertyRepository.findByIdForUpdate(request.getPropertyId())
+                                .orElseThrow(() -> new PropertyNotFoundException(request.getPropertyId()));
 
-        return toResponse(saved);
-    }
+                List<BookingStatus> activeStatuses = List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED);
 
-    @Override
-    public BookingResponse getBookingById(Long id) {
-        return toResponse(findBooking(id));
-    }
+                boolean overlapping = bookingRepository.existsOverlappingBooking(
+                                property.getId(),
+                                request.getCheckInDate(),
+                                request.getCheckOutDate(),
+                                activeStatuses);
 
-    @Override
-    public Page<BookingResponse> getAllBookings(Pageable pageable) {
-        return bookingRepository.findAll(pageable)
-                .map(this::toResponse);
-    }
+                if (overlapping) {
+                        log.info("Booking rejected: property {} unavailable from {} to {}",
+                                        property.getId(), request.getCheckInDate(), request.getCheckOutDate());
+                        throw new PropertyUnavailableException(
+                                        property.getId(), request.getCheckInDate(), request.getCheckOutDate());
+                }
 
-    @Override
-    @Transactional
-    public BookingResponse cancelBooking(Long id) {
-        Booking booking = bookingRepository.findById(id)
-                .orElseThrow(() -> new BookingNotFoundException(id));
+                Booking booking = new Booking();
+                booking.setUser(user);
+                booking.setProperty(property);
+                booking.setStayDates(request.getCheckInDate(), request.getCheckOutDate());
+                booking.setStatus(BookingStatus.PENDING);
+                Booking saved = bookingRepository.save(booking);
 
-        if (booking.getStatus() == BookingStatus.CANCELLED) {
-            throw new InvalidBookingStateException(
-                    "Booking is already cancelled");
+                eventPublisher.publishEvent(
+                                new AvailabilityChangedEvent(
+                                                saved.getProperty().getId(),
+                                                saved.getCheckInDate(),
+                                                saved.getCheckOutDate()));
+
+                log.info("Booking {} created for property {} by user {}",
+                                saved.getId(), property.getId(), user.getId());
+
+                return toResponse(saved);
         }
 
-        booking.setStatus(BookingStatus.CANCELLED);
-        Booking saved = bookingRepository.save(booking);
-        // Run the version-checked UPDATE now rather than at commit, so a
-        // concurrent change fails here, before the success is logged.
-        bookingRepository.flush();
-
-        log.info("Booking {} cancelled", saved.getId());
-
-        return toResponse(saved);
-    }
-
-    private Booking findBooking(Long id) {
-        return bookingRepository.findById(id)
-                .orElseThrow(() -> new BookingNotFoundException(id));
-    }
-
-    private BookingResponse toResponse(Booking booking) {
-        return new BookingResponse(
-                booking.getId(),
-                booking.getUser().getName(),
-                booking.getProperty().getName(),
-                booking.getCheckInDate(),
-                booking.getCheckOutDate(),
-                booking.getNumberOfNights(),
-                booking.getStatus());
-    }
-
-    @Override
-    public Page<BookingResponse> searchBookings(
-            BookingStatus status,
-            Long userId,
-            Long propertyId,
-            Pageable pageable) {
-
-        Specification<Booking> specification = BookingSpecifications.hasStatus(status)
-                .and(BookingSpecifications.hasUserId(userId))
-                .and(BookingSpecifications.hasPropertyId(propertyId));
-
-        return bookingRepository.findAll(specification, pageable)
-                .map(this::toResponse);
-    }
-
-    @Override
-    @Transactional
-    public BookingResponse confirmBooking(Long id) {
-        Booking booking = bookingRepository.findById(id)
-                .orElseThrow(() -> new BookingNotFoundException(id));
-
-        if (booking.getStatus() != BookingStatus.PENDING) {
-            throw new InvalidBookingStateException(
-                    "Only pending bookings can be confirmed");
+        @Override
+        public BookingResponse getBookingById(Long id) {
+                return toResponse(findBooking(id));
         }
 
-        booking.setStatus(BookingStatus.CONFIRMED);
-        Booking saved = bookingRepository.save(booking);
-        // Run the version-checked UPDATE now rather than at commit, so a
-        // concurrent change fails here, before the success is logged.
-        bookingRepository.flush();
+        @Override
+        public Page<BookingResponse> getAllBookings(Pageable pageable) {
+                return bookingRepository.findAll(pageable)
+                                .map(this::toResponse);
+        }
 
-        log.info("Booking {} confirmed", saved.getId());
+        @Override
+        @Transactional
+        public BookingResponse cancelBooking(Long id) {
+                Booking booking = bookingRepository.findById(id)
+                                .orElseThrow(() -> new BookingNotFoundException(id));
 
-        return toResponse(saved);
-    }
+                if (booking.getStatus() == BookingStatus.CANCELLED) {
+                        throw new InvalidBookingStateException(
+                                        "Booking is already cancelled");
+                }
+
+                booking.setStatus(BookingStatus.CANCELLED);
+                Booking saved = bookingRepository.save(booking);
+                // Run the version-checked UPDATE now rather than at commit, so a
+                // concurrent change fails here, before the success is logged.
+                bookingRepository.flush();
+
+                eventPublisher.publishEvent(
+                                new AvailabilityChangedEvent(
+                                                booking.getProperty().getId(),
+                                                booking.getCheckInDate(),
+                                                booking.getCheckOutDate()));
+
+                log.info("Booking {} cancelled", saved.getId());
+
+                return toResponse(saved);
+        }
+
+        private Booking findBooking(Long id) {
+                return bookingRepository.findById(id)
+                                .orElseThrow(() -> new BookingNotFoundException(id));
+        }
+
+        private BookingResponse toResponse(Booking booking) {
+                return new BookingResponse(
+                                booking.getId(),
+                                booking.getUser().getName(),
+                                booking.getProperty().getName(),
+                                booking.getCheckInDate(),
+                                booking.getCheckOutDate(),
+                                booking.getNumberOfNights(),
+                                booking.getStatus());
+        }
+
+        @Override
+        public Page<BookingResponse> searchBookings(
+                        BookingStatus status,
+                        Long userId,
+                        Long propertyId,
+                        Pageable pageable) {
+
+                Specification<Booking> specification = BookingSpecifications.hasStatus(status)
+                                .and(BookingSpecifications.hasUserId(userId))
+                                .and(BookingSpecifications.hasPropertyId(propertyId));
+
+                return bookingRepository.findAll(specification, pageable)
+                                .map(this::toResponse);
+        }
+
+        @Override
+        @Transactional
+        public BookingResponse confirmBooking(Long id) {
+                Booking booking = bookingRepository.findById(id)
+                                .orElseThrow(() -> new BookingNotFoundException(id));
+
+                if (booking.getStatus() != BookingStatus.PENDING) {
+                        throw new InvalidBookingStateException(
+                                        "Only pending bookings can be confirmed");
+                }
+
+                booking.setStatus(BookingStatus.CONFIRMED);
+                Booking saved = bookingRepository.save(booking);
+                // Run the version-checked UPDATE now rather than at commit, so a
+                // concurrent change fails here, before the success is logged.
+                bookingRepository.flush();
+
+                log.info("Booking {} confirmed", saved.getId());
+
+                return toResponse(saved);
+        }
 }
