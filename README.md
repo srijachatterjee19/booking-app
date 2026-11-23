@@ -665,6 +665,107 @@ curl "http://localhost:8080/actuator/metrics/availability.cache.redis.errors?tag
 
 **Why `read` rises by about 50 per request:** when Redis is down, the lock cannot be acquired, so `AvailabilityService` treats it as contention and polls the cache (`CACHE_WAIT_ATTEMPTS` = 50, every 100 ms) before falling back to PostgreSQL. Every poll is a real failed read and is counted. This also means **each availability request takes about 5 s while Redis is down** (measured: 5.28 s).
 
+## Cache invalidation metric
+
+After a booking is created or cancelled, the months it covers are evicted from Redis. The outcome of each month's eviction is counted:
+
+| Metric                             | Type    | Tag                            |
+| ---------------------------------- | ------- | ------------------------------ |
+| `availability.cache.invalidations` | Counter | `outcome` = `success` / `failure` |
+
+One booking spanning two months produces two invalidations. A `failure` means the month may now serve stale availability until its TTL expires (see [Cache consistency guarantees](#cache-consistency-guarantees)). Each failure is also counted in `availability.cache.redis.errors{operation=invalidate}`; this metric adds the successes, so the failure rate can be calculated.
+
+```bash
+curl "http://localhost:8080/actuator/metrics/availability.cache.invalidations?tag=outcome:failure"
+```
+
+Tested manually in the `dev` profile:
+
+| Test                          | Expected                       | Measured                  |
+| ----------------------------- | ------------------------------ | ------------------------- |
+| Create a booking, Redis up    | `201`; `success` = 1           | `201`; `success` = 1      |
+| Create a booking, Redis down  | `201`; `failure` = 1           | `201`; `failure` = 1      |
+
+The booking is committed in both cases: an invalidation failure never turns a successful booking into an error.
+
+## PostgreSQL query timer
+
+On a cache miss, `AvailabilityService` loads the month from PostgreSQL. The query is timed:
+
+| Metric                         | Type  | Measures                                                   |
+| ------------------------------ | ----- | ---------------------------------------------------------- |
+| `availability.database.query`  | Timer | `findBookingDateRangesForAvailability`, the monthly query  |
+
+Only the query is timed, not the date expansion or the cache write after it. Failed queries are timed too, so a slow timeout still shows up. Cache hits do not touch PostgreSQL and are not recorded.
+
+A timer reports three statistics: `COUNT` (queries), `TOTAL_TIME` and `MAX` (both in seconds). Average latency is `TOTAL_TIME / COUNT`.
+
+```bash
+curl http://localhost:8080/actuator/metrics/availability.database.query
+```
+
+Tested manually: three requests for uncached months, then a repeat of the first:
+
+```json
+"measurements": [
+  { "statistic": "COUNT",      "value": 3.0 },
+  { "statistic": "TOTAL_TIME", "value": 0.0318 },
+  { "statistic": "MAX",        "value": 0.0228 }
+]
+```
+
+Three queries (the repeat was a cache hit), averaging about 11 ms. The 23 ms maximum was the first query after startup.
+
+## Cache consistency guarantees
+
+**PostgreSQL is the source of truth. Redis is an optimisation for reading availability and is never used to decide whether a booking is allowed.**
+
+### What uses the cache
+
+| Operation                                   | Reads Redis? | Decided by                                                      |
+| ------------------------------------------- | ------------ | --------------------------------------------------------------- |
+| `GET /api/properties/{id}/availability`     | Yes          | Redis if cached, otherwise PostgreSQL                           |
+| `POST /api/bookings` (create)               | No           | PostgreSQL overlap query, under a row lock on the property      |
+| Cancel / confirm                            | No           | PostgreSQL, with optimistic locking (`@Version`)                |
+
+So the cache can make the availability endpoint show **out-of-date** data, but it cannot cause a double-booking. The worst outcomes of a stale read are:
+
+- A date shows as free but has just been booked: the booking request is rejected with `409 Conflict`.
+- A date shows as booked but has just been cancelled: the user does not try to book it until the cache is refreshed.
+
+### Concurrent bookings
+
+- **Two bookings for overlapping dates:** `createBooking` locks the property row (`SELECT ... FOR UPDATE`) before checking for overlaps. The second transaction waits for the first to commit, then sees its booking and is rejected with `409`. Tested in `BookingConcurrencyIntegrationTest`.
+- **Two changes to the same booking:** the `@Version` column makes the later update fail with `409` instead of overwriting the first. Tested in `BookingOptimisticLockingIntegrationTest`.
+- **Cache invalidation runs only after commit** (`@TransactionalEventListener(phase = AFTER_COMMIT)`). A rolled-back booking never evicts the cache, and a reader can never cache data from a transaction that later rolls back.
+- **Confirming a booking does not invalidate the cache.** `PENDING` and `CONFIRMED` bookings both block dates, so confirmation does not change availability.
+
+### Concurrent cache reads and rebuilds
+
+| Race                                                         | Protection                                                                                         | Guarantee                                                       |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Many requests miss the same month at once (stampede)         | Redis lock (`SET NX`, 30 s TTL); one request loads, the others wait up to 5 s for the cache       | Usually one PostgreSQL query (load test: 50 requests, 1 query)  |
+| A slow loader reads old data, a booking invalidates, the loader then writes | Generation number: invalidation increments it; the write is applied only if it is unchanged (Lua script) | Stale data from before the invalidation is never written        |
+| The lock expires while its owner is still loading            | A second loader may run; both writes go through the generation check                               | Extra query, but no stale write                                 |
+| A waiting request gives up after 5 s                         | Loads from PostgreSQL itself and does **not** write to the cache                                   | Correct response; cache left to the lock owner                  |
+
+### Failures and delayed invalidation
+
+| Scenario                                                         | What happens                                                                                     | Staleness                                    | Visible in                                         |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | -------------------------------------------------- |
+| Normal operation                                                 | Booking commits, then its months are evicted                                                     | Milliseconds between commit and eviction     | `invalidations{outcome=success}`                   |
+| Redis down for reads                                             | Every request is served from PostgreSQL (after about 5 s, see [Redis error metric](#redis-error-metric)) | None, but slower                             | `redis.errors{operation=read,lock}`                |
+| Redis down for writes                                            | Response is still returned; the month is not cached                                              | None                                         | `redis.errors{operation=write}`                    |
+| **Redis fails during invalidation**                              | Booking is committed; eviction is logged at ERROR and skipped                                    | **Up to the TTL (6 h)** once Redis is back   | `invalidations{outcome=failure}`, ERROR log        |
+| **App crashes between commit and the `AFTER_COMMIT` listener**   | Booking is committed; eviction never runs                                                        | **Up to the TTL (6 h)**                      | **Nothing:** no metric or log records it           |
+| Redis restarts                                                   | Redis keeps its data across restarts (`--appendonly yes`), so entries that missed an eviction while it was down come back | Up to the TTL                                | `invalidations{outcome=failure}` during the outage |
+
+**The guarantee, in one line:** availability reads are eventually consistent with PostgreSQL. Normally the delay is milliseconds. If an invalidation is lost, it is at most the cache TTL (`app.cache.availability.ttl`, 6 hours). Bookings themselves are always strongly consistent, because they never rely on the cache.
+
+### Known gap
+
+A lost invalidation is not retried. To make it recoverable, write an outbox row in the same transaction as the booking and have a background worker evict the cache, marking the row done only after Redis confirms. That would also cover the crash case, which is currently invisible. Lowering the TTL is the simpler alternative: it shortens the worst case, at the cost of more PostgreSQL queries.
+
 ## Entity relationships
 
 Each `Booking` references a `User` and a `Property`:

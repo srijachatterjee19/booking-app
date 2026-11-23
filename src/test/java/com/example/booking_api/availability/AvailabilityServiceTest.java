@@ -217,6 +217,62 @@ class AvailabilityServiceTest {
                 assertThat(count("availability.cache.database.load")).isZero();
         }
 
+        @Test
+        void shouldTimeDatabaseQueryOnCacheMiss() {
+
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.empty());
+
+                when(bookingRepository.findBookingDateRangesForAvailability(
+                                anyLong(),
+                                any(),
+                                any(),
+                                anyCollection())).thenAnswer(invocation -> {
+                                        Thread.sleep(20);
+                                        return List.of();
+                                });
+
+                availabilityService.getUnavailableDates(propertyId, month);
+
+                var timer = meterRegistry.get("availability.database.query").timer();
+                assertThat(timer.count()).isEqualTo(1);
+                assertThat(timer.totalTime(java.util.concurrent.TimeUnit.MILLISECONDS))
+                                .isGreaterThanOrEqualTo(20.0);
+        }
+
+        @Test
+        void shouldNotTimeDatabaseQueryOnCacheHit() {
+
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.of(Set.of()));
+
+                availabilityService.getUnavailableDates(propertyId, month);
+
+                assertThat(meterRegistry.get("availability.database.query").timer().count())
+                                .isZero();
+        }
+
+        @Test
+        void shouldTimeFailedDatabaseQuery() {
+
+                when(cacheService.getUnavailableDates(propertyId, month))
+                                .thenReturn(Optional.empty());
+
+                when(bookingRepository.findBookingDateRangesForAvailability(
+                                anyLong(),
+                                any(),
+                                any(),
+                                anyCollection()))
+                                .thenThrow(new org.springframework.dao.QueryTimeoutException("timeout"));
+
+                org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                                availabilityService.getUnavailableDates(propertyId, month))
+                                .isInstanceOf(org.springframework.dao.QueryTimeoutException.class);
+
+                assertThat(meterRegistry.get("availability.database.query").timer().count())
+                                .isEqualTo(1);
+        }
+
         private double count(String name) {
                 return meterRegistry.get(name).counter().count();
         }

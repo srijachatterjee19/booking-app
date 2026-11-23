@@ -7,6 +7,7 @@ import com.example.repository.BookingDateRange;
 import com.example.repository.BookingRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -33,6 +34,7 @@ public class AvailabilityService {
     private final Counter lockAcquiredCounter;
     private final Counter lockContendedCounter;
     private final Counter databaseLoadCounter;
+    private final Timer databaseQueryTimer;
 
     public AvailabilityService(
             BookingRepository bookingRepository,
@@ -55,6 +57,9 @@ public class AvailabilityService {
                 .register(meterRegistry);
         this.databaseLoadCounter = Counter.builder("availability.cache.database.load")
                 .description("Monthly availability queries sent to PostgreSQL")
+                .register(meterRegistry);
+        this.databaseQueryTimer = Timer.builder("availability.database.query")
+                .description("Time spent running the monthly availability query in PostgreSQL")
                 .register(meterRegistry);
     }
 
@@ -145,13 +150,15 @@ public class AvailabilityService {
         LocalDate monthStart = month.atDay(1);
         LocalDate monthEnd = month.plusMonths(1).atDay(1);
 
-        Collection<BookingDateRange> bookingRanges =
+        // Times only the PostgreSQL query (failed queries included), not the
+        // date expansion or the cache write that follow.
+        Collection<BookingDateRange> bookingRanges = databaseQueryTimer.record(() ->
                 bookingRepository.findBookingDateRangesForAvailability(
                         propertyId,
                         monthStart,
                         monthEnd,
                         ACTIVE_STATUSES
-                );
+                ));
 
         Set<LocalDate> unavailableDates = new TreeSet<>();
 

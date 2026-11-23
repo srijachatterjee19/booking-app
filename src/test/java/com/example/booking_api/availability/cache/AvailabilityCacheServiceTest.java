@@ -349,6 +349,39 @@ class AvailabilityCacheServiceTest {
         assertThat(redisErrors("lock")).isZero();
     }
 
+    // --- availability.cache.invalidations{outcome=...} ---
+
+    private double invalidations(String outcome) {
+        return meterRegistry.get("availability.cache.invalidations")
+                .tag("outcome", outcome)
+                .counter().count();
+    }
+
+    @Test
+    void shouldRegisterInvalidationCountersAtZero() {
+        assertThat(invalidations("success")).isZero();
+        assertThat(invalidations("failure")).isZero();
+    }
+
+    @Test
+    void shouldCountSuccessfulInvalidation() {
+        cacheService.evictMonth(propertyId, month);
+
+        assertThat(invalidations("success")).isEqualTo(1.0);
+        assertThat(invalidations("failure")).isZero();
+    }
+
+    @Test
+    void shouldCountFailedInvalidation() {
+        when(redisTemplate.execute(any(RedisScript.class), anyList()))
+                .thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        cacheService.evictMonth(propertyId, month);
+
+        assertThat(invalidations("failure")).isEqualTo(1.0);
+        assertThat(invalidations("success")).isZero();
+    }
+
     // A miss (key absent) is normal behaviour, not a Redis error.
     @Test
     void shouldNotCountCacheMissAsRedisError() {

@@ -63,6 +63,8 @@ public class AvailabilityCacheService {
     private final Counter redisWriteErrorCounter;
     private final Counter redisInvalidateErrorCounter;
     private final Counter redisLockErrorCounter;
+    private final Counter invalidationSuccessCounter;
+    private final Counter invalidationFailureCounter;
 
     public AvailabilityCacheService(
             StringRedisTemplate redisTemplate,
@@ -82,6 +84,16 @@ public class AvailabilityCacheService {
         this.redisWriteErrorCounter = redisErrorCounter(meterRegistry, "write");
         this.redisInvalidateErrorCounter = redisErrorCounter(meterRegistry, "invalidate");
         this.redisLockErrorCounter = redisErrorCounter(meterRegistry, "lock");
+
+        this.invalidationSuccessCounter = invalidationCounter(meterRegistry, "success");
+        this.invalidationFailureCounter = invalidationCounter(meterRegistry, "failure");
+    }
+
+    private static Counter invalidationCounter(MeterRegistry meterRegistry, String outcome) {
+        return Counter.builder("availability.cache.invalidations")
+                .description("Monthly cache invalidations after a booking change, by outcome")
+                .tag("outcome", outcome)
+                .register(meterRegistry);
     }
 
     private static Counter redisErrorCounter(MeterRegistry meterRegistry, String operation) {
@@ -201,7 +213,9 @@ public class AvailabilityCacheService {
                     INCREMENT_VERSION_AND_EVICT,
                     List.of(versionKey, cacheKey)
             );
+            invalidationSuccessCounter.increment();
         } catch (DataAccessException exception) {
+            invalidationFailureCounter.increment();
             redisInvalidateErrorCounter.increment();
             log.error("Redis cache invalidation failed for {}",
                     cacheKey, exception);
