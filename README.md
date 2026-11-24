@@ -1,8 +1,19 @@
 # Booking API
 
-A Spring Boot REST API for creating and managing property bookings. Data is stored in PostgreSQL, with the schema managed by Flyway migrations.
+A Spring Boot REST API for creating and managing property bookings. Data is stored in PostgreSQL, with the schema managed by Flyway migrations. Property availability is cached in Redis.
 
 A booking links an existing user to an existing property for a stay between a check-in and a check-out date. The API rejects bookings whose dates overlap another active (`PENDING` or `CONFIRMED`) booking for the same property.
+
+### Tech stack
+
+| Part | Technology |
+|---|---|
+| Language and framework | Java 17, Spring Boot 4.1 (Web, Data JPA, Validation, Actuator) |
+| Database | PostgreSQL 16, schema managed by Flyway |
+| Cache | Redis 7 (`spring-boot-starter-data-redis`), for property availability |
+| API documentation | Springdoc OpenAPI 3.2.0 |
+| Frontend | React 19 with Vite 7 (in `frontend/`) |
+| Build, containers and CI | Maven wrapper, Docker, Docker Compose, GitHub Actions |
 
 ## Running the server
 
@@ -10,11 +21,18 @@ Run all commands from the project root.
 
 ### Prerequisites
 
-1. Start PostgreSQL (Docker):
+1. Start PostgreSQL and Redis (Docker):
 
    ```bash
-   docker compose up -d
+   docker compose up -d postgres redis
    ```
+
+   Name the two services: a plain `docker compose up -d` also starts the `app` container, which takes port 8080 (see [Docker Compose](#docker-compose)).
+
+   | Service | Address from the host |
+   |---|---|
+   | PostgreSQL | `localhost:5433` |
+   | Redis | `localhost:6379` |
 
 2. Create a `.env` file with your database credentials (it is gitignored):
 
@@ -49,13 +67,28 @@ java -jar target/booking-api-0.0.1-SNAPSHOT.jar
 
 No `.env` file is read, no SQL is logged, and the API documentation is disabled. The app refuses to start if any of the three variables is missing.
 
+Redis is configured with `REDIS_HOST` and `REDIS_PORT`, which default to `localhost` and `6379`. They are optional: if Redis cannot be reached, availability is served from PostgreSQL (see [Redis error metric](#redis-error-metric)).
+
 ### Tests (`test` profile)
 
 ```bash
 ./mvnw test
 ```
 
-Integration tests activate the `test` profile themselves and use the separate `booking_test_db` database, with credentials from `.env`.
+Integration tests activate the `test` profile themselves and use the separate `booking_test_db` database, with credentials from `.env`. Redis must also be running on `localhost:6379`, for `RedisConnectionTest` and the cache integration tests.
+
+| Test class | What it covers |
+|---|---|
+| `BookingServiceImplTest` | Booking service logic (unit) |
+| `BookingControllerIntegrationTest` | HTTP endpoints, validation and error responses |
+| `BookingPersistenceIntegrationTest` | Entity mapping against PostgreSQL |
+| `BookingAvailabilityRepositoryIntegrationTest` | The overlap and availability queries |
+| `BookingConcurrencyIntegrationTest` | Two overlapping bookings created at the same time |
+| `BookingOptimisticLockingIntegrationTest` | Two updates to the same booking (`@Version`) |
+| `AvailabilityServiceTest`, `AvailabilityCacheServiceTest`, `AvailabilityCacheKeyTest` | Availability caching and its metrics (unit) |
+| `AvailabilityCacheLockIntegrationTest` | The Redis cache loader lock |
+| `AvailabilityCacheInvalidationIntegrationTest` | Cache eviction after a booking commits |
+| `RedisConnectionTest` | The app can reach Redis |
 
 ### Checking the app is running
 
@@ -129,14 +162,17 @@ Verified against the image built by Docker Compose (`booking-api-app`):
 
 ### Docker Compose
 
-`compose.yaml` runs two services:
+`compose.yaml` runs three services:
 
 | Service | Container | Purpose |
 |---|---|---|
 | `postgres` | `booking-postgres` | PostgreSQL 16, with a health check and a named volume |
+| `redis` | `booking-redis` | Redis 7, with a health check, append-only persistence (`--appendonly yes`) and the named volume `redis_data` |
 | `app` | `booking-api` | The application, built from the `Dockerfile` |
 
-Start both:
+The `app` service waits for both `postgres` and `redis` to be healthy, and connects to Redis with `REDIS_HOST=redis` and `REDIS_PORT=6379`.
+
+Start all three:
 
 ```bash
 docker compose up --build
@@ -388,6 +424,35 @@ Cancelling a booking that is already cancelled returns `409 Conflict`:
 ```json
 { "error": "Booking is already cancelled" }
 ```
+
+### Check property availability
+
+```bash
+curl -i "http://localhost:8080/api/properties/1/availability?checkIn=2026-12-09&checkOut=2026-12-12"
+```
+
+Response: `200 OK`
+
+```json
+{
+  "propertyId": 1,
+  "checkInDate": "2026-12-09",
+  "checkOutDate": "2026-12-12",
+  "available": false,
+  "unavailableDates": ["2026-12-10", "2026-12-11"]
+}
+```
+
+- `unavailableDates` lists the nights in the requested range that an active (`PENDING` or `CONFIRMED`) booking already covers. Check-out is exclusive, as for bookings.
+- `available` is `true` only when `unavailableDates` is empty.
+- Results are cached in Redis per property and month for 6 hours, and evicted when a booking is created or cancelled (see [Cache consistency guarantees](#cache-consistency-guarantees)).
+- The answer is informational only: `POST /api/bookings` checks overlaps again in PostgreSQL.
+
+| Request | Response |
+|---|---|
+| Property does not exist | `404` `{"error":"Not Found"}` |
+| `checkOut` not after `checkIn` | `400` `{"error":"Bad Request"}` |
+| `checkIn` or `checkOut` missing, or not a `YYYY-MM-DD` date | `400` `{"error":"Bad Request"}` |
 
 ### List and filter bookings
 
@@ -852,6 +917,71 @@ docker start booking-redis
 ```
 
 Stop the app with `Ctrl+C`. Bookings created during the test stay in the dev database.
+
+## Frontend
+
+`frontend/` contains a small React app (Vite) for working with bookings in the browser:
+
+- Create a booking from a user ID, property ID and dates.
+- List bookings, newest first, 10 per page, filtered by status.
+- **Pay** for a `PENDING` booking. Payment is simulated in the browser (`simulatePayment` in `src/api.js`): it waits 1 second and succeeds 70% of the time. Success confirms the booking; failure cancels it, which frees its dates.
+- Backend errors are shown using the `error` field of the response.
+
+Run it with the API already running on port 8080:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open the URL Vite prints (`http://localhost:5173` by default). The Vite dev server proxies `/api` to `http://localhost:8080`, so the browser stays on one origin and the backend needs no CORS configuration.
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Development server with the `/api` proxy |
+| `npm run build` | Production build into `frontend/dist` |
+| `npm run preview` | Serves the production build locally |
+
+The proxy exists only in the dev server: a production build served on its own needs the API on the same origin or CORS configured.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to any branch and on pull requests to `main`:
+
+| Job | What it does |
+|---|---|
+| `test` | Starts PostgreSQL 16 and Redis 7 as service containers, then runs `./mvnw -B clean verify` on Java 17 (Temurin) |
+| `docker` | Builds the Docker image. Runs only after `test` passes |
+
+- There is no `.env` in CI. The workflow sets `TEST_DB_URL`, `DB_USERNAME` and `DB_PASSWORD` itself, with throwaway credentials for a database that exists only for the job.
+- In CI, PostgreSQL is on port `5432`; locally, Compose publishes it on `5433`.
+- The workflow token is read-only (`permissions: contents: read`).
+
+## Database migrations
+
+Flyway applies the scripts in `src/main/resources/db/migration` at startup, and Hibernate only validates the schema (`ddl-auto=validate`).
+
+| Version | File |
+|---|---|
+| V1 | `V1__create_initial_schema.sql` |
+| V2 | `V2__finalize_booking_relationships.sql` |
+| V3 | `V3__require_booking_status.sql` |
+| V4 | `V4__add_booking_stay_dates.sql` |
+| V5 | `V5__add_booking_availability_index.sql` |
+| V6 | `V6__add_booking_version.sql` (the `@Version` column for optimistic locking) |
+
+See [db_migration.md](db_migration.md) for details.
+
+## Further documentation
+
+| File | Topic |
+|---|---|
+| [db_migration.md](db_migration.md) | Flyway setup and each migration |
+| [database-optimisation.md](database-optimisation.md) | Index inspection and the availability index |
+| [exceptions-handling.md](exceptions-handling.md) | Logging and the global exception handler |
+| [booking-availability-and-concurrency.md](booking-availability-and-concurrency.md) | Overlap checks and concurrency control |
+| [booking-availability-feature.md](booking-availability-feature.md) | Redis setup and the availability cache |
 
 ## Entity relationships
 
