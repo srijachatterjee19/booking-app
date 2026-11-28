@@ -49,6 +49,9 @@ class BookingServiceImplTest {
         @Mock
         private ApplicationEventPublisher eventPublisher;
 
+        @Mock
+        private OutboxService outboxService;
+
         private BookingService bookingService;
 
         @BeforeEach
@@ -57,7 +60,8 @@ class BookingServiceImplTest {
                                 bookingRepository,
                                 userRepository,
                                 propertyRepository,
-                                eventPublisher);
+                                eventPublisher,
+                                outboxService);
         }
 
         private Booking createBooking(Long id, BookingStatus status) {

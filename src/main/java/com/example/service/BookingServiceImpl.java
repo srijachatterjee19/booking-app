@@ -38,15 +38,18 @@ public class BookingServiceImpl implements BookingService {
         private final UserRepository userRepository;
         private final PropertyRepository propertyRepository;
         private final ApplicationEventPublisher eventPublisher;
+        private final OutboxService outboxService;
 
         public BookingServiceImpl(BookingRepository bookingRepository,
                         UserRepository userRepository,
                         PropertyRepository propertyRepository,
-                        ApplicationEventPublisher eventPublisher) {
+                        ApplicationEventPublisher eventPublisher,
+                        OutboxService outboxService) {
                 this.bookingRepository = bookingRepository;
                 this.userRepository = userRepository;
                 this.propertyRepository = propertyRepository;
                 this.eventPublisher = eventPublisher;
+                this.outboxService = outboxService;
         }
 
         @Override
@@ -81,6 +84,9 @@ public class BookingServiceImpl implements BookingService {
                 booking.setStayDates(request.getCheckInDate(), request.getCheckOutDate());
                 booking.setStatus(BookingStatus.PENDING);
                 Booking saved = bookingRepository.save(booking);
+
+                // Same transaction as the booking insert: both commit or neither does.
+                outboxService.recordBookingCreated(saved);
 
                 eventPublisher.publishEvent(
                                 new AvailabilityChangedEvent(
@@ -121,6 +127,10 @@ public class BookingServiceImpl implements BookingService {
                 // Run the version-checked UPDATE now rather than at commit, so a
                 // concurrent change fails here, before the success is logged.
                 bookingRepository.flush();
+
+                // After the flush, so the payload carries the incremented version
+                // and a concurrent change has already failed before the event is saved.
+                outboxService.recordBookingCancelled(saved);
 
                 eventPublisher.publishEvent(
                                 new AvailabilityChangedEvent(
