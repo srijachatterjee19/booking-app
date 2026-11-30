@@ -55,4 +55,8 @@ public class OutboxEvent {
         this.payload = payload;
         this.occurredAt = Instant.now();
     }
+
+    public void markPublished(Instant publishedAt) {
+        this.publishedAt = publishedAt;
+    }
 }
