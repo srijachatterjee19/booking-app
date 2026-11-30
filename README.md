@@ -853,6 +853,93 @@ docker start booking-redis
 
 Stop the app with `Ctrl+C`. Bookings created during the test stay in the dev database.
 
+## Kafka event publishing
+
+Booking events are now published to Kafka. When a booking is created or cancelled, the event is first written to the PostgreSQL outbox table, in the same transaction as the booking. A scheduled publisher then reads the pending rows and sends each one to the Kafka topic `booking-events`. A row is marked as published only after Kafka acknowledges the message.
+
+This is a learning milestone, not a move to microservices. The project is still a single Booking API; this step shows how the outbox links a database transaction to asynchronous event publishing.
+
+```
+Booking API → PostgreSQL outbox → scheduled publisher → Kafka topic booking-events
+```
+
+### How it works
+
+- **One poll per second.** `OutboxKafkaPublisher` runs every second (`app.kafka.publisher.fixed-delay-ms`, default `1000`) and locks up to 20 unpublished rows, oldest first.
+- **Locked rows are skipped by other instances.** The query uses `FOR UPDATE SKIP LOCKED`, so two running copies of the app never pick up the same rows.
+- **Messages are keyed by booking ID.** All events for one booking go to the same partition, so they stay in order.
+- **Kafka must acknowledge first.** The publisher waits up to 10 seconds for the broker (`acks=all`). Only then does it set `published_at` on the row.
+- **A failure retries the whole batch.** If any send fails, the transaction rolls back and the rows stay unpublished, so the next poll sends them again.
+
+### What I'm learning
+
+- **Keyed messages:** how a Kafka producer publishes messages with a key to a topic.
+- **Retries through the outbox:** how events that were not published stay in the table and are retried on the next poll.
+- **Duplicate deliveries:** why delivery is *at least once*, and why consumers must handle duplicates safely. If Kafka acknowledges a message but the database transaction then rolls back, the row is still unpublished and the message is sent again. Each message carries a stable `eventId`, so a consumer can recognise one it has already processed.
+
+### Message format
+
+The message value is a JSON envelope around the outbox payload:
+
+| Field           | Example                         |
+| --------------- | ------------------------------- |
+| `eventId`       | `27b1f769-…` (deduplication ID) |
+| `aggregateType` | `Booking`                       |
+| `aggregateId`   | `14` (also the message key)     |
+| `eventType`     | `BookingCreated`                |
+| `occurredAt`    | When the booking change happened |
+| `payload`       | The booking data at that moment |
+
+### Demo: create a booking and read its event
+
+Start everything with Docker Compose:
+
+```bash
+docker compose up -d --build
+```
+
+Create a booking:
+
+```bash
+curl -X POST http://localhost:8080/api/bookings \
+  -H 'Content-Type: application/json' \
+  -d '{"userId":1,"propertyId":1,"checkInDate":"2027-03-10","checkOutDate":"2027-03-12"}'
+```
+
+Read the topic from the beginning:
+
+```bash
+docker exec booking-kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic booking-events \
+  --from-beginning \
+  --property print.key=true
+```
+
+✅ Expected: one message per booking event, printed as the key (booking ID), a tab, then the JSON value. Result from a real run:
+
+```
+14	{"eventId":"27b1f769-6599-46eb-a47d-ff19c3029e73","aggregateType":"Booking","aggregateId":"14","eventType":"BookingCreated","occurredAt":"2026-11-30T03:07:31.246246Z","payload":{"status":"PENDING","userId":1,"bookingId":14,"propertyId":1,"checkInDate":"2027-03-10","checkOutDate":"2027-03-12","schemaVersion":1,"bookingVersion":0}}
+```
+
+The app log shows the publish:
+
+```
+c.example.service.OutboxKafkaPublisher : Published outbox event 27b1f769-6599-46eb-a47d-ff19c3029e73
+```
+
+The outbox row now has `published_at` set, about one second (one poll) after the event:
+
+| `event_id`   | `aggregate_id` | `event_type`     | `occurred_at`     | `published_at`    |
+| ------------ | -------------- | ---------------- | ----------------- | ----------------- |
+| `27b1f769-…` | `14`           | `BookingCreated` | `03:07:31.246` UTC | `03:07:32.197` UTC |
+
+Stop the consumer with `Ctrl+C`.
+
+### Tests run without Kafka
+
+`application-test.properties` sets `app.kafka.enabled=false`. That turns off the publisher and the topic setup, so `./mvnw test` doesn't need a running broker.
+
 ## Entity relationships
 
 Each `Booking` references a `User` and a `Property`:
