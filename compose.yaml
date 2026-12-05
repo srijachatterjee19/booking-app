@@ -100,10 +100,40 @@ services:
       REDIS_PORT: 6379
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       APP_KAFKA_ENABLED: "false"
+      # Expose the Prometheus scrape endpoint (/actuator/prometheus) alongside health.
+      # Only this Compose setup; the jar's default exposure stays health-only.
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
     ports:
       - "8080:8080"
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    container_name: booking-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - app
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: booking-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is not set}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
 
 volumes:
   booking_data:
   redis_data:
   kafka_data:
+  prometheus_data:
+  grafana_data:

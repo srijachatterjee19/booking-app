@@ -1,0 +1,14 @@
+apiVersion: 1
+
+# Loads every dashboard JSON file in this folder when Grafana starts, and
+# re-reads them every 30s. Edit the JSON here, not in the UI: UI changes are
+# not saved back to the file.
+providers:
+  - name: booking-api
+    folder: Booking API
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards

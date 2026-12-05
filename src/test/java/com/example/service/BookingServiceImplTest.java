@@ -10,6 +10,8 @@ import com.example.exceptions.BookingNotFoundException;
 import com.example.exceptions.InvalidBookingStateException;
 import com.example.exceptions.PropertyNotFoundException;
 import com.example.exceptions.UserNotFoundException;
+import com.example.monitoring.BookingMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
 import com.example.repository.UserRepository;
@@ -61,7 +63,8 @@ class BookingServiceImplTest {
                                 userRepository,
                                 propertyRepository,
                                 eventPublisher,
-                                outboxService);
+                                outboxService,
+                                new BookingMetrics(new SimpleMeterRegistry()));
         }
 
         private Booking createBooking(Long id, BookingStatus status) {
