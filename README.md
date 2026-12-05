@@ -918,6 +918,119 @@ docker start booking-redis
 
 Stop the app with `Ctrl+C`. Bookings created during the test stay in the dev database.
 
+## Kafka event publishing
+
+Booking events are now published to Kafka. When a booking is created or cancelled, the event is first written to the PostgreSQL outbox table, in the same transaction as the booking. A scheduled publisher then reads the pending rows and sends each one to the Kafka topic `booking-events`. A row is marked as published only after Kafka acknowledges the message.
+
+This is a learning milestone, not a move to microservices. The project is still a single Booking API; this step shows how the outbox links a database transaction to asynchronous event publishing.
+
+```
+Booking API → PostgreSQL outbox → scheduled publisher → Kafka topic booking-events
+```
+
+### How it works
+
+- **One poll per second.** `OutboxKafkaPublisher` runs every second (`app.kafka.publisher.fixed-delay-ms`, default `1000`) and locks up to 20 unpublished rows, oldest first.
+- **Locked rows are skipped by other instances.** The query uses `FOR UPDATE SKIP LOCKED`, so two running copies of the app never pick up the same rows.
+- **Messages are keyed by booking ID.** All events for one booking go to the same partition, so they stay in order.
+- **Kafka must acknowledge first.** The publisher waits up to 10 seconds for the broker (`acks=all`). Only then does it set `published_at` on the row.
+- **A failure retries the whole batch.** If any send fails, the transaction rolls back and the rows stay unpublished, so the next poll sends them again.
+
+### What I'm learning
+
+- **Keyed messages:** how a Kafka producer publishes messages with a key to a topic.
+- **Retries through the outbox:** how events that were not published stay in the table and are retried on the next poll.
+- **Duplicate deliveries:** why delivery is *at least once*, and why consumers must handle duplicates safely. If Kafka acknowledges a message but the database transaction then rolls back, the row is still unpublished and the message is sent again. Each message carries a stable `eventId`, so a consumer can recognise one it has already processed.
+
+### Message format
+
+The message value is a JSON envelope around the outbox payload:
+
+| Field           | Example                         |
+| --------------- | ------------------------------- |
+| `eventId`       | `27b1f769-…` (deduplication ID) |
+| `aggregateType` | `Booking`                       |
+| `aggregateId`   | `14` (also the message key)     |
+| `eventType`     | `BookingCreated`                |
+| `occurredAt`    | When the booking change happened |
+| `payload`       | The booking data at that moment |
+
+### Demo: create a booking and read its event
+
+Start everything with Docker Compose:
+
+```bash
+docker compose up -d --build
+```
+
+#### 1. Start a consumer that waits for new messages
+
+In one terminal:
+
+```bash
+docker exec -it booking-kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic booking-events \
+  --property print.key=true
+```
+
+The consumer prints nothing at first. It waits for the next new message and prints every message from then on. Stop it with `Ctrl+C`.
+
+Leave out `--from-beginning` and `--max-messages 1`. Together they print the *oldest* message on the topic and exit, so once the topic has any events you see an old one instead of your new booking's.
+
+#### 2. Create a booking
+
+In a second terminal, create a booking with `POST /api/bookings`. Pick dates that are free for the property, or the API returns `409 Conflict`:
+
+```bash
+curl -X POST http://localhost:8080/api/bookings \
+  -H 'Content-Type: application/json' \
+  -d '{"userId":1,"propertyId":1,"checkInDate":"2027-06-10","checkOutDate":"2027-06-12"}'
+```
+
+Response: `201 Created`
+
+```json
+{"id":15,"customerName":"Alice","propertyName":"London Apartment","checkInDate":"2027-06-10","checkOutDate":"2027-06-12","numberOfNights":2,"status":"PENDING"}
+```
+
+#### 3. Check for its `BookingCreated` event
+
+Within about a second (one publisher poll), the consumer prints the event as the key (booking ID), a tab, then the JSON. Check that:
+
+- `eventType` is `BookingCreated`
+- the key, `aggregateId` and `payload.bookingId` are the new booking's `id`
+- `payload.checkInDate` and `payload.checkOutDate` match the dates you sent
+
+#### Verified example
+
+The booking above was created as booking `15`. Its event on `booking-events`:
+
+```
+15	{"eventId":"47215519-b3f7-424e-8f64-32928a3c1bd4","aggregateType":"Booking","aggregateId":"15","eventType":"BookingCreated","occurredAt":"2026-11-30T03:19:28.819883Z","payload":{"status":"PENDING","userId":1,"bookingId":15,"propertyId":1,"checkInDate":"2027-06-10","checkOutDate":"2027-06-12","schemaVersion":1,"bookingVersion":0}}
+```
+
+| Field      | Booking created | Kafka event                  |
+| ---------- | --------------- | ---------------------------- |
+| Event type | New booking     | `BookingCreated` ✅          |
+| Booking ID | `15`            | `bookingId: 15`, key `15` ✅ |
+| Check-in   | `2027-06-10`    | `2027-06-10` ✅              |
+| Check-out  | `2027-06-12`    | `2027-06-12` ✅              |
+
+Event ID: `47215519-b3f7-424e-8f64-32928a3c1bd4`. The app log shows the same ID being published:
+
+```bash
+docker logs booking-api 2>&1 | grep "Published outbox"
+```
+
+```
+c.example.service.OutboxKafkaPublisher : Published outbox event 47215519-b3f7-424e-8f64-32928a3c1bd4
+```
+
+### Tests run without Kafka
+
+`application-test.properties` sets `app.kafka.enabled=false`. That turns off the publisher and the topic setup, so `./mvnw test` doesn't need a running broker.
+
 ## Frontend
 
 `frontend/` contains a small React app (Vite) for working with bookings in the browser:
@@ -970,6 +1083,7 @@ Flyway applies the scripts in `src/main/resources/db/migration` at startup, and 
 | V4 | `V4__add_booking_stay_dates.sql` |
 | V5 | `V5__add_booking_availability_index.sql` |
 | V6 | `V6__add_booking_version.sql` (the `@Version` column for optimistic locking) |
+| V7 | `V7__create_outbox_event.sql` (the outbox table for Kafka publishing) |
 
 See [db_migration.md](db_migration.md) for details.
 
