@@ -6,6 +6,7 @@
 services:
   postgres:
     image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical"]
     container_name: booking-postgres
     environment:
       POSTGRES_DB: booking_db
@@ -62,6 +63,23 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
 
+  debezium-connect:
+    image: quay.io/debezium/connect:3.7
+    container_name: booking-debezium
+    depends_on:
+      - kafka
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:19092
+      GROUP_ID: 1
+      CONFIG_STORAGE_TOPIC: booking_connect_configs
+      OFFSET_STORAGE_TOPIC: booking_connect_offsets
+      STATUS_STORAGE_TOPIC: booking_connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+
   app:
     build: .
     container_name: booking-api
@@ -81,6 +99,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      APP_KAFKA_ENABLED: "false"
     ports:
       - "8080:8080"
 
