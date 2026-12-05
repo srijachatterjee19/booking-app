@@ -1,6 +1,7 @@
 
 package com.example.exceptions;
 
+import com.example.monitoring.BookingMetrics;
 import com.example.web.InvalidSortFieldException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +24,12 @@ import java.util.stream.Collectors;
 public class GlobalExceptionHandler {
 
         private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+        private final BookingMetrics bookingMetrics;
+
+        public GlobalExceptionHandler(BookingMetrics bookingMetrics) {
+                this.bookingMetrics = bookingMetrics;
+        }
 
         @ExceptionHandler(BookingNotFoundException.class)
         public ResponseEntity<Map<String, String>> handleBookingNotFound(
@@ -65,6 +72,8 @@ public class GlobalExceptionHandler {
         public ResponseEntity<Map<String, String>> handleInvalidBookingState(
                         InvalidBookingStateException ex) {
 
+                bookingMetrics.rejectedInvalidState();
+
                 return ResponseEntity
                                 .status(HttpStatus.CONFLICT)
                                 .body(Map.of("error", ex.getMessage()));
@@ -73,6 +82,8 @@ public class GlobalExceptionHandler {
         @ExceptionHandler(PropertyUnavailableException.class)
         public ResponseEntity<Map<String, String>> handlePropertyUnavailable(
                         PropertyUnavailableException ex) {
+
+                bookingMetrics.rejectedUnavailable();
 
                 return ResponseEntity
                                 .status(HttpStatus.CONFLICT)
@@ -110,6 +121,7 @@ public class GlobalExceptionHandler {
                         OptimisticLockingFailureException ex) {
 
                 log.warn("Concurrent modification rejected: {}", ex.getMessage());
+                bookingMetrics.rejectedConcurrentModification();
 
                 return ResponseEntity
                                 .status(HttpStatus.CONFLICT)

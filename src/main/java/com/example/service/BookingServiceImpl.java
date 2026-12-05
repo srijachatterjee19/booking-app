@@ -19,6 +19,7 @@ import com.example.exceptions.InvalidBookingStateException;
 import com.example.exceptions.PropertyNotFoundException;
 import com.example.exceptions.PropertyUnavailableException;
 import com.example.exceptions.UserNotFoundException;
+import com.example.monitoring.BookingMetrics;
 import com.example.repository.BookingRepository;
 import com.example.repository.PropertyRepository;
 import com.example.repository.UserRepository;
@@ -39,17 +40,20 @@ public class BookingServiceImpl implements BookingService {
         private final PropertyRepository propertyRepository;
         private final ApplicationEventPublisher eventPublisher;
         private final OutboxService outboxService;
+        private final BookingMetrics bookingMetrics;
 
         public BookingServiceImpl(BookingRepository bookingRepository,
                         UserRepository userRepository,
                         PropertyRepository propertyRepository,
                         ApplicationEventPublisher eventPublisher,
-                        OutboxService outboxService) {
+                        OutboxService outboxService,
+                        BookingMetrics bookingMetrics) {
                 this.bookingRepository = bookingRepository;
                 this.userRepository = userRepository;
                 this.propertyRepository = propertyRepository;
                 this.eventPublisher = eventPublisher;
                 this.outboxService = outboxService;
+                this.bookingMetrics = bookingMetrics;
         }
 
         @Override
@@ -94,6 +98,8 @@ public class BookingServiceImpl implements BookingService {
                                                 saved.getCheckInDate(),
                                                 saved.getCheckOutDate()));
 
+                bookingMetrics.bookingCreated();
+
                 log.info("Booking {} created for property {} by user {}",
                                 saved.getId(), property.getId(), user.getId());
 
@@ -137,6 +143,8 @@ public class BookingServiceImpl implements BookingService {
                                                 booking.getProperty().getId(),
                                                 booking.getCheckInDate(),
                                                 booking.getCheckOutDate()));
+
+                bookingMetrics.bookingCancelled();
 
                 log.info("Booking {} cancelled", saved.getId());
 
@@ -190,6 +198,8 @@ public class BookingServiceImpl implements BookingService {
                 // Run the version-checked UPDATE now rather than at commit, so a
                 // concurrent change fails here, before the success is logged.
                 bookingRepository.flush();
+
+                bookingMetrics.bookingConfirmed();
 
                 log.info("Booking {} confirmed", saved.getId());
 
