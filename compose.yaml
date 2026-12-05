@@ -106,6 +106,16 @@ services:
     ports:
       - "8080:8080"
 
+  frontend:
+    build: ./frontend
+    container_name: booking-frontend
+    depends_on:
+      - app
+    ports:
+      # Same port as the Vite dev server, so the link stays http://localhost:5173.
+      # Stop `npm run dev` first, or the two will clash.
+      - "5173:80"
+
   prometheus:
     image: prom/prometheus:v3.15.1
     container_name: booking-prometheus

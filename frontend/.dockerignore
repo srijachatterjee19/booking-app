@@ -1,0 +1,6 @@
+# Installed and built inside the image; the local copies would only slow the
+# build context and could contain binaries for the wrong platform.
+node_modules
+dist
+Dockerfile
+.dockerignore
