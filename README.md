@@ -898,43 +898,69 @@ Start everything with Docker Compose:
 docker compose up -d --build
 ```
 
-Create a booking:
+#### 1. Start a consumer that waits for new messages
+
+In one terminal:
+
+```bash
+docker exec -it booking-kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 \
+  --topic booking-events \
+  --property print.key=true
+```
+
+The consumer prints nothing at first. It waits for the next new message and prints every message from then on. Stop it with `Ctrl+C`.
+
+Leave out `--from-beginning` and `--max-messages 1`. Together they print the *oldest* message on the topic and exit, so once the topic has any events you see an old one instead of your new booking's.
+
+#### 2. Create a booking
+
+In a second terminal, create a booking with `POST /api/bookings`. Pick dates that are free for the property, or the API returns `409 Conflict`:
 
 ```bash
 curl -X POST http://localhost:8080/api/bookings \
   -H 'Content-Type: application/json' \
-  -d '{"userId":1,"propertyId":1,"checkInDate":"2027-03-10","checkOutDate":"2027-03-12"}'
+  -d '{"userId":1,"propertyId":1,"checkInDate":"2027-06-10","checkOutDate":"2027-06-12"}'
 ```
 
-Read the topic from the beginning:
+Response: `201 Created`
+
+```json
+{"id":15,"customerName":"Alice","propertyName":"London Apartment","checkInDate":"2027-06-10","checkOutDate":"2027-06-12","numberOfNights":2,"status":"PENDING"}
+```
+
+#### 3. Check for its `BookingCreated` event
+
+Within about a second (one publisher poll), the consumer prints the event as the key (booking ID), a tab, then the JSON. Check that:
+
+- `eventType` is `BookingCreated`
+- the key, `aggregateId` and `payload.bookingId` are the new booking's `id`
+- `payload.checkInDate` and `payload.checkOutDate` match the dates you sent
+
+#### Verified example
+
+The booking above was created as booking `15`. Its event on `booking-events`:
+
+```
+15	{"eventId":"47215519-b3f7-424e-8f64-32928a3c1bd4","aggregateType":"Booking","aggregateId":"15","eventType":"BookingCreated","occurredAt":"2026-11-30T03:19:28.819883Z","payload":{"status":"PENDING","userId":1,"bookingId":15,"propertyId":1,"checkInDate":"2027-06-10","checkOutDate":"2027-06-12","schemaVersion":1,"bookingVersion":0}}
+```
+
+| Field      | Booking created | Kafka event                  |
+| ---------- | --------------- | ---------------------------- |
+| Event type | New booking     | `BookingCreated` ✅          |
+| Booking ID | `15`            | `bookingId: 15`, key `15` ✅ |
+| Check-in   | `2027-06-10`    | `2027-06-10` ✅              |
+| Check-out  | `2027-06-12`    | `2027-06-12` ✅              |
+
+Event ID: `47215519-b3f7-424e-8f64-32928a3c1bd4`. The app log shows the same ID being published:
 
 ```bash
-docker exec booking-kafka /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 \
-  --topic booking-events \
-  --from-beginning \
-  --property print.key=true
+docker logs booking-api 2>&1 | grep "Published outbox"
 ```
 
-✅ Expected: one message per booking event, printed as the key (booking ID), a tab, then the JSON value. Result from a real run:
-
 ```
-14	{"eventId":"27b1f769-6599-46eb-a47d-ff19c3029e73","aggregateType":"Booking","aggregateId":"14","eventType":"BookingCreated","occurredAt":"2026-11-30T03:07:31.246246Z","payload":{"status":"PENDING","userId":1,"bookingId":14,"propertyId":1,"checkInDate":"2027-03-10","checkOutDate":"2027-03-12","schemaVersion":1,"bookingVersion":0}}
+c.example.service.OutboxKafkaPublisher : Published outbox event 47215519-b3f7-424e-8f64-32928a3c1bd4
 ```
-
-The app log shows the publish:
-
-```
-c.example.service.OutboxKafkaPublisher : Published outbox event 27b1f769-6599-46eb-a47d-ff19c3029e73
-```
-
-The outbox row now has `published_at` set, about one second (one poll) after the event:
-
-| `event_id`   | `aggregate_id` | `event_type`     | `occurred_at`     | `published_at`    |
-| ------------ | -------------- | ---------------- | ----------------- | ----------------- |
-| `27b1f769-…` | `14`           | `BookingCreated` | `03:07:31.246` UTC | `03:07:32.197` UTC |
-
-Stop the consumer with `Ctrl+C`.
 
 ### Tests run without Kafka
 
